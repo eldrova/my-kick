@@ -165,18 +165,28 @@
     window.postMessage({ source: MSG_SOURCE, dir: "to-bridge", type: "status", status: status() }, "*");
   }
 
+  // The home page (/) plays a large featured-stream preview; forcing its
+  // highest rendition (often 1080p60) only costs decoding power, so the lock
+  // is off there and Kick's own auto quality applies. `enabled` is the
+  // effective state: the setting, and not on the home page.
+  let wanted = false;
+  const onHome = () => location.pathname === "/";
+  const sync = () => {
+    const next = wanted && !onHome();
+    if (next === enabled) return;
+    enabled = next;
+    applyAll();
+  };
+  window.__kickTools.onSettings((settings) => {
+    wanted = !!settings.qualityLock;
+    sync();
+  });
+  window.__kickTools.onRouteChange(sync);
+
   window.addEventListener("message", (e) => {
     const d = e.data;
-    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page") return;
-    if (d.type === "settings") {
-      const next = !!d.settings?.qualityLock;
-      if (next !== enabled) {
-        enabled = next;
-        applyAll();
-      }
-    } else if (d.type === "get-status") {
-      report();
-    }
+    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page" || d.type !== "get-status") return;
+    report();
   });
 
   // Backstop: IVS keeps manual mode on its own, but re-check periodically in case

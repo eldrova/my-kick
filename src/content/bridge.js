@@ -8,12 +8,8 @@
   const toPage = (type, payload = {}) =>
     window.postMessage({ source: MSG_SOURCE, dir: "to-page", type, ...payload }, "*");
 
-  const pushSettings = async () => toPage("settings", { settings: await ktGetSettings() });
-
-  pushSettings();
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings) pushSettings();
-  });
+  // Runs once the settings are loaded and again after every change.
+  ktOnSettings((settings) => toPage("settings", { settings }));
 
   window.addEventListener("message", (e) => {
     const d = e.data;

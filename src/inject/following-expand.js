@@ -18,7 +18,7 @@
   if (window.__kickToolsFollowingExpand) return;
   window.__kickToolsFollowingExpand = true;
 
-  const MSG_SOURCE = "kick-tools";
+  const kt = window.__kickTools; // shared fetch hook + settings (common.js)
   const API_PATH = "/api/v2/channels/followed";
   const PARALLEL = 8;
   const MAX_PAGES = 200;
@@ -26,40 +26,15 @@
   const MORE_SEL = 'button[data-testid="sidebar-show-more-following"]';
   const SHOW_ALL = 100000;
 
-  let settings = null;
-  const waiters = new Set();
-  const settingsReady = () =>
-    settings
-      ? Promise.resolve(settings)
-      : new Promise((resolve) => {
-          waiters.add(resolve);
-          // Don't hold Kick's request forever if the bridge never answers.
-          setTimeout(() => {
-            waiters.delete(resolve);
-            resolve(settings || {});
-          }, 1000);
-        });
-
-  const expandOn = () => !!settings?.expandFollowing;
-  const hideOfflineOn = () => expandOn() && !!settings?.hideOfflineFollowing;
+  const expandOn = () => !!kt.settings()?.expandFollowing;
+  const hideOfflineOn = () => expandOn() && !!kt.settings()?.hideOfflineFollowing;
 
   // --- 1. Merge all pages into the first response -------------------------
-
-  const origFetch = window.fetch;
-
-  const requestUrl = (input) => {
-    try {
-      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
-      return new URL(raw, location.href);
-    } catch {
-      return null;
-    }
-  };
 
   const fetchPage = async (url, cursor, init) => {
     const u = new URL(url);
     u.searchParams.set("cursor", cursor);
-    const res = await origFetch(u.href, init);
+    const res = await kt.origFetch(u.href, init);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -89,30 +64,33 @@
     return channels;
   };
 
-  window.fetch = async function (input, init) {
-    const url = requestUrl(input);
-    const isFirstPage =
-      url && url.origin === location.origin && url.pathname === API_PATH && !url.searchParams.has("cursor");
-    if (!isFirstPage || (init?.method && init.method !== "GET")) return origFetch.apply(this, arguments);
+  kt.fetchHook({
+    match: (url, init) =>
+      !!url &&
+      url.origin === location.origin &&
+      url.pathname === API_PATH &&
+      !url.searchParams.has("cursor") &&
+      !(init?.method && init.method !== "GET"),
+    async run(next, url, input, init) {
+      await kt.settingsReady();
+      const response = await next();
+      if (!expandOn() || !response.ok) return response;
 
-    await settingsReady();
-    const response = await origFetch.apply(this, arguments);
-    if (!expandOn() || !response.ok) return response;
-
-    try {
-      const first = await response.clone().json();
-      const channels = await loadAll(url, init, first);
-      const seen = new Set();
-      const unique = channels.filter((c) => !seen.has(c.channel_slug) && seen.add(c.channel_slug));
-      return new Response(JSON.stringify({ ...first, channels: unique, nextCursor: null }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    } catch (e) {
-      console.warn("[My'Kick] could not load the full Following list", e);
-      return response;
-    }
-  };
+      try {
+        const first = await response.clone().json();
+        const channels = await loadAll(url, init, first);
+        const seen = new Set();
+        const unique = channels.filter((c) => !seen.has(c.channel_slug) && seen.add(c.channel_slug));
+        return new Response(JSON.stringify({ ...first, channels: unique, nextCursor: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      } catch (e) {
+        console.warn("[My'Kick] could not load the full Following list", e);
+        return response;
+      }
+    },
+  });
 
   // --- 2. Show every loaded row --------------------------------------------
 
@@ -170,9 +148,13 @@
     }, 100);
   };
 
+  // The sidebar watcher (observer + re-attach poll) only runs while the feature
+  // is on, so it costs nothing for people who keep it off.
   const observer = new MutationObserver(schedule);
   let observed = null;
-  setInterval(() => {
+  let poll = null;
+
+  const attach = () => {
     const sidebar = document.getElementById("sidebar-wrapper");
     if (sidebar && sidebar !== observed) {
       observer.disconnect();
@@ -180,15 +162,20 @@
       observed = sidebar;
       schedule();
     }
-  }, 1000);
+  };
+  const startWatching = () => {
+    if (poll) return;
+    attach();
+    poll = setInterval(attach, 1000);
+  };
+  const stopWatching = () => {
+    clearInterval(poll);
+    poll = null;
+    observer.disconnect();
+    observed = null;
+  };
 
-  window.addEventListener("message", (e) => {
-    const d = e.data;
-    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page" || d.type !== "settings") return;
-    const prev = settings;
-    settings = d.settings || {};
-    for (const resolve of waiters) resolve(settings);
-    waiters.clear();
+  const onSettings = (settings, prev) => {
     const changed =
       prev &&
       (!!prev.expandFollowing !== !!settings.expandFollowing ||
@@ -200,6 +187,14 @@
       if (!expandOn()) list?.counter?.queue.dispatch(5);
       list?.observer.refetch();
     }
-    schedule();
-  });
+    if (expandOn()) {
+      startWatching();
+      schedule();
+    } else {
+      stopWatching();
+    }
+  };
+  kt.onSettings(onSettings);
+  // Settings that arrived before this script was injected.
+  if (kt.settings()) onSettings(kt.settings(), null);
 })();

@@ -17,7 +17,6 @@
   if (window.__kickToolsBgQuality) return;
   window.__kickToolsBgQuality = true;
 
-  const MSG_SOURCE = "kick-tools";
   const origPost = Worker.prototype.postMessage;
 
   let enabled = false; // off until the settings arrive from the bridge
@@ -76,13 +75,18 @@
     }
   };
 
-  window.addEventListener("message", (e) => {
-    const d = e.data;
-    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page") return;
-    if (d.type !== "settings") return;
-    const next = !!d.settings?.keepQualityInBackground;
+  // Not on the home page (/): its featured-stream preview should drop quality
+  // in a background tab as Kick intends. `enabled` is the effective state.
+  let wanted = false;
+  const sync = () => {
+    const next = wanted && location.pathname !== "/";
     if (next === enabled) return;
     enabled = next;
     resync();
+  };
+  window.__kickTools.onSettings((settings) => {
+    wanted = !!settings.keepQualityInBackground;
+    sync();
   });
+  window.__kickTools.onRouteChange(sync);
 })();

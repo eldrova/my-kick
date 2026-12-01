@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "My'Kick - Everything for Kick",
   "short_name": "My'Kick",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Upgrades for Kick.com: max stream quality, VLC links, faster switching, a full Following list, chat tools and smart blocking.",
   "permissions": ["storage"],
   "host_permissions": ["https://kick.com/*", "https://*.kick.com/*"],
@@ -30,9 +30,9 @@
     {
       "matches": ["https://kick.com/*", "https://*.kick.com/*"],
       "js": [
+        "src/inject/common.js",
         "src/inject/quality-lock.js",
         "src/inject/background-quality.js",
-        "src/inject/following-expand.js",
         "src/inject/chat-rules.js",
         "src/inject/chat-deleted.js"
       ],
@@ -42,31 +42,28 @@
     },
     {
       "matches": ["https://kick.com/*", "https://*.kick.com/*"],
-      "js": [
-        "src/shared/settings.js",
-        "src/content/bridge.js",
-        "src/content/fast-switch.js",
-        "src/content/chat-deleted-style.js",
-        "src/content/following.js",
-        "src/content/follows.js",
-        "src/content/blocking.js",
-        "src/content/sub-resolve.js",
-        "src/content/vlc-link.js"
-      ],
+      "js": ["src/inject/following-expand.js", "src/inject/stream-titles.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://kick.com/*", "https://*.kick.com/*"],
+      "js": ["src/shared/settings.js", "src/content/bridge.js", "src/content/fast-switch.js"],
       "run_at": "document_start",
       "all_frames": true
     },
     {
       "matches": ["https://kick.com/*", "https://*.kick.com/*"],
-      "js": ["src/content/sub-chat.js", "src/content/sub-unlock.js"],
-      "run_at": "document_idle",
+      "js": [
+        "src/content/follows.js",
+        "src/content/following.js",
+        "src/content/chat-deleted-style.js",
+        "src/content/blocking.js",
+        "src/content/vlc-link.js"
+      ],
+      "run_at": "document_start",
       "all_frames": false
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["src/vendor/hls.min.mjs"],
-      "matches": ["https://kick.com/*", "https://*.kick.com/*"]
     }
   ]
 }

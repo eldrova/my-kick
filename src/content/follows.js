@@ -8,7 +8,8 @@
 //
 // The last list is also kept in chrome.storage.local so it is available right
 // at page load, before any card is rendered. It is refreshed in the background
-// once older than MAX_AGE_MS.
+// once older than MAX_AGE_MS (10 minutes: the list only holds slugs and
+// usernames, which change only when the user follows or unfollows someone).
 //
 //   await ktFollows.ready  -> the stored list (if any) has been read
 //   ktFollows.peek()       -> current list or null, synchronously
@@ -17,7 +18,7 @@
 const ktFollows = (() => {
   const API = "/api/v2/channels/followed-page";
   const STORAGE_KEY = "followsCache";
-  const MAX_AGE_MS = 2 * 60 * 1000;
+  const MAX_AGE_MS = 10 * 60 * 1000;
   const MAX_PAGES = 100;
 
   let channels = null;
@@ -25,15 +26,10 @@ const ktFollows = (() => {
   let inflight = null;
   const listeners = [];
 
-  const token = () => {
-    const m = document.cookie.match(/(?:^|;\s*)session_token=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : "";
-  };
-
   const ready = chrome.storage.local
     .get(STORAGE_KEY)
     .then(({ [STORAGE_KEY]: cache }) => {
-      if (cache && Array.isArray(cache.channels) && token()) {
+      if (cache && Array.isArray(cache.channels) && ktSessionToken()) {
         channels = cache.channels;
         loadedAt = cache.at || 0;
       }
@@ -41,7 +37,7 @@ const ktFollows = (() => {
     .catch(() => {});
 
   const fetchAll = async () => {
-    const auth = token();
+    const auth = ktSessionToken();
     if (!auth) return [];
     const headers = { Accept: "application/json", Authorization: `Bearer ${auth}` };
     const all = [];

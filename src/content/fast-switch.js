@@ -31,8 +31,5 @@
   const apply = (s) => {
     enabled = !!s.fastStreamSwitch;
   };
-  ktGetSettings().then(apply);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings) ktGetSettings().then(apply);
-  });
+  ktOnSettings(apply);
 })();
