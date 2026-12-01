@@ -1,9 +1,8 @@
 // Block lists on the Browse pages.
 //
 // Browse > Categories (/browse/categories)
-//   Card: div[data-testid="category-card-root"], name in an element (currently
-//   <h3>, previously <span>) with data-testid="category-<Name>", cover link
-//   a[href="/category/<slug>"].
+//   Prefer the card testid, with image/category-link + heading fallbacks when
+//   Kick changes its markup. No layout classes or fixed tag names are needed.
 //   Tag chips (/browse?tags=...) are ignored: only the card's own category counts.
 //
 // Browse > Livestreams (/browse)
@@ -26,6 +25,10 @@
 
   const BLOCKED_ATTR = "data-kt-blocked";
   const BUTTON_CLASS = "kt-block-btn";
+  const POSITION_ATTR = "data-kt-block-position";
+  const CATEGORY_ROOT = '[data-testid="category-card-root"]';
+  const CATEGORY_HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+  const CATEGORY_NAME = '[data-testid^="category-"]:not([data-testid="category-card-root"])';
 
   let s = null; // settings, null until loaded
   let blockedCategories = new Set();
@@ -34,31 +37,100 @@
   let followed = null; // Set of normalized slugs/names, null until known
   let followedFrom = null; // the ktFollows list `followed` was built from
   let scheduled = null;
+  const pendingBlocks = { blockedCategories: new Set(), blockedStreamers: new Set() };
+  const observedBadges = new Set();
+  const badgeResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => schedule()) : null;
 
   const keysOf = (...values) => values.map(ktNormalize).filter(Boolean);
   const text = (el) => el?.textContent.trim() || "";
   // "/eray" -> "eray"
   const channelSlug = (a) => a?.getAttribute("href")?.split(/[/?#]/)[1] || "";
   // "/category/just-chatting" -> "just-chatting"
-  const categorySlug = (a) => a?.getAttribute("href")?.split(/[?#]/)[0].split("/")[2] || "";
+  const categorySlug = (a) => {
+    try {
+      const url = new URL(a.getAttribute("href"), location.href);
+      const match = url.pathname.match(/^\/category\/([^/]+)\/?$/);
+      return url.origin === location.origin && match ? decodeURIComponent(match[1]) : "";
+    } catch {
+      return "";
+    }
+  };
+  const categoryLinks = (card) =>
+    [card, ...card.querySelectorAll("a[href]")].filter((el) => el.matches("a[href]") && categorySlug(el));
+  const categoryViewerBadge = (card) => {
+    const cover = categoryLinks(card).find((a) => a.getAttribute("aria-hidden") !== "true" && a.querySelector("img,picture"));
+    if (!cover) return null;
+    return cover.querySelector('[data-testid="live-status-dot"]')?.parentElement ||
+      [...cover.querySelectorAll("[title]")].find((el) => /^\d[\d,.\s]*$/.test(el.title))?.parentElement ||
+      [...cover.querySelectorAll("[data-nosnippet]")].find((el) => /\d/.test(text(el))) || null;
+  };
+
+  const findCategoryCards = () => {
+    const cards = new Set(document.querySelectorAll(CATEGORY_ROOT));
+    if (!categoryCard.path.test(location.pathname)) return cards;
+    // Start at artwork links, not tag chips or category links in navigation.
+    // Stop before a container spans different categories so we never hide the
+    // entire catalog. The explicit testid remains a cheap preferred path.
+    for (const link of document.querySelectorAll('a[href*="/category/"]')) {
+      const slug = categorySlug(link);
+      if (!slug || !link.querySelector("img,picture") || link.closest(CATEGORY_ROOT)) continue;
+      let card = link;
+      if (!link.querySelector(`${CATEGORY_HEADING},${CATEGORY_NAME}`)) {
+        for (let parent = link.parentElement; parent; parent = parent.parentElement) {
+          if (parent.matches('body,main,nav,header,footer,[role="main"],[role="navigation"]')) break;
+          const links = categoryLinks(parent);
+          if (links.some((a) => categorySlug(a) !== slug)) break;
+          if (parent.querySelector(`${CATEGORY_HEADING},${CATEGORY_NAME}`) ||
+              parent.matches('article,li,[role="listitem"]') ||
+              links.some((a) => a !== link && text(a))) {
+            card = parent;
+            break;
+          }
+        }
+      }
+      cards.add(card);
+    }
+    return cards;
+  };
 
   const categoryCard = {
     path: /^\/browse\/categories\/?$/,
-    card: 'div[data-testid="category-card-root"]',
-    cover: 'a[href^="/category/"]',
-    // The name carries data-testid="category-<Name>"; Kick has used both <h3>
-    // and <span> for the element, so match by the testid, not the tag. The
-    // testid suffix IS the exact category name, so read it from the attribute
-    // (immune to inner markup / truncation) and fall back to the text. Exclude
-    // the card root, whose testid ("category-card-root") also starts "category-".
+    cards: findCategoryCards,
+    // Share the viewer badge's transformed panel so both controls stay aligned
+    // through Kick's hover tilt. Never use the aria-hidden background link.
+    buttonHost: (card) => categoryViewerBadge(card)?.parentElement || card,
+    placeButton(card, btn) {
+      const badge = categoryViewerBadge(card);
+      if (badge && !observedBadges.has(badge)) {
+        observedBadges.add(badge);
+        badgeResizeObserver?.observe(badge);
+      }
+      const css = badge && getComputedStyle(badge);
+      // SSR/hydration can insert the badge before Kick's stylesheet arrives.
+      // Keep a new button detached until the real badge layout is available.
+      // CSS insets stay correct even while a hidden card has zero offsets.
+      if (badge && (css.position !== "absolute" || css.top === "auto" ||
+          css.left === "auto" || !(parseFloat(css.height) > 0))) return false;
+      btn.style.top = css?.top || "6px";
+      btn.style.right = css?.left || "6px";
+      btn.style.width = btn.style.height = css?.height || "20px";
+      return true;
+    },
     name(card) {
-      const el = card.querySelector('[data-testid^="category-"]:not([data-testid="category-card-root"])');
-      if (!el) return "";
-      const fromId = (el.getAttribute("data-testid") || "").slice("category-".length).trim();
-      return fromId || text(el);
+      const heading = text(card.querySelector(CATEGORY_HEADING));
+      if (heading) return heading;
+      const el = card.querySelector(CATEGORY_NAME);
+      if (el) return text(el) || (el.getAttribute("data-testid") || "").slice("category-".length).trim();
+      const links = categoryLinks(card);
+      for (const link of links) {
+        const name = link.querySelector('img[alt]:not([alt=""])')?.getAttribute("alt")?.trim() ||
+          link.getAttribute("title")?.trim() || link.getAttribute("aria-label")?.trim();
+        if (name) return name;
+      }
+      return links.map(text).find(Boolean) || categorySlug(links[0]);
     },
     keys(card) {
-      return keysOf(this.name(card), categorySlug(card.querySelector(this.cover)));
+      return keysOf(this.name(card), ...categoryLinks(card).map(categorySlug));
     },
     isBlocked(card) {
       return !!s.blockCategories && this.keys(card).some((k) => blockedCategories.has(k));
@@ -69,8 +141,9 @@
 
   const streamCard = {
     path: /^\/browse\/?$/,
-    card: 'div[data-testid="livestream-results-card"]',
+    cards: () => document.querySelectorAll('div[data-testid="livestream-results-card"]'),
     cover: 'a[data-testid="media-card-thumbnail"]',
+    buttonHost(card) { return card.querySelector(this.cover); },
     name(card) {
       const slug = channelSlug(card.querySelector(this.cover));
       // The cover link has the same href, but its image alt is the stream title.
@@ -113,6 +186,7 @@
   const style = document.createElement("style");
   style.textContent = `
     [${BLOCKED_ATTR}] { display: none !important; }
+    [${POSITION_ATTR}] { position: relative !important; }
     .${BUTTON_CLASS} {
       position: absolute;
       top: 6px;
@@ -132,6 +206,7 @@
       transition: opacity 0.15s, background 0.15s, transform 0.1s;
     }
     .${BUTTON_CLASS}:hover { opacity: 1; background: #e5484d; }
+    .${BUTTON_CLASS}:focus-visible { opacity: 1; outline: 2px solid #53fc18; outline-offset: 2px; }
     .${BUTTON_CLASS}:active { transform: scale(0.92); }
     .${BUTTON_CLASS} svg { width: 12px; height: 12px; pointer-events: none; }
   `;
@@ -145,12 +220,25 @@
   const addToList = (listKey, name) => {
     const key = ktNormalize(name);
     if (!key) return writeQueue;
+    if (pendingBlocks[listKey].has(key)) return writeQueue;
+    pendingBlocks[listKey].add(key);
+    // Any DOM/settings refresh before storage.set completes must keep this
+    // card hidden, rather than briefly restoring it and shifting the grid twice.
+    (listKey === "blockedCategories" ? blockedCategories : blockedStreamers).add(key);
     writeQueue = writeQueue
       .then(async () => {
         const list = (await ktGetSettings())[listKey] || [];
         if (!list.some((n) => ktNormalize(n) === key)) await ktSetSetting(listKey, [...list, name]);
       })
-      .catch(() => {});
+      .then(async () => {
+        const settings = await ktGetSettings();
+        pendingBlocks[listKey].delete(key);
+        applySettings(settings);
+      })
+      .catch(async () => {
+        pendingBlocks[listKey].delete(key);
+        await ktGetSettings().then(applySettings).catch(() => {});
+      });
     return writeQueue;
   };
 
@@ -164,8 +252,8 @@
     btn.innerHTML =
       '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
       '<path d="M2 2l8 8M10 2l-8 8"/></svg>';
-    // The button sits inside the card's cover link: don't let the click
-    // navigate or reach Kick's handlers.
+    // A fallback card (or a stream cover) may itself be a link. Never let the
+    // click navigate or reach Kick's delegated handlers.
     const stop = (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -174,8 +262,8 @@
     btn.addEventListener("mousedown", stop);
     btn.addEventListener("click", (e) => {
       stop(e);
-      card.toggleAttribute(BLOCKED_ATTR, true); // hide right away
       addToList(kind.listKey, kind.name(card));
+      card.toggleAttribute(BLOCKED_ATTR, true); // hide right away, including during pending writes
     });
     return btn;
   };
@@ -196,6 +284,12 @@
 
   const update = () => {
     scheduled = null;
+    for (const badge of observedBadges) {
+      if (!badge.isConnected) {
+        badgeResizeObserver?.unobserve(badge);
+        observedBadges.delete(badge);
+      }
+    }
     if (!s) return;
     if (
       streamCard.path.test(location.pathname) &&
@@ -207,12 +301,26 @@
     for (const kind of KINDS) {
       const onPage = kind.path.test(location.pathname);
       const buttons = onPage && kind.showButton();
-      for (const card of document.querySelectorAll(kind.card)) {
+      for (const card of kind.cards()) {
         card.toggleAttribute(BLOCKED_ATTR, onPage && kind.isBlocked(card));
-        const cover = card.querySelector(kind.cover);
-        const existing = cover?.querySelector(`.${BUTTON_CLASS}`);
-        if (buttons && cover && !existing) cover.appendChild(makeButton(kind, card));
-        else if (!buttons && existing) existing.remove();
+        const host = kind.buttonHost(card);
+        const existing = [...card.querySelectorAll(`.${BUTTON_CLASS}`)];
+        const name = kind.name(card);
+        if (buttons && host && name) {
+          const btn = existing.shift() || makeButton(kind, card);
+          if (getComputedStyle(host).position === "static") host.setAttribute(POSITION_ATTR, "");
+          // Size/position a new button before inserting it: its first painted
+          // frame must already match the viewer badge, not the generic 24px CSS.
+          if (!kind.placeButton || kind.placeButton(card, btn)) {
+            if (btn.parentElement !== host) host.appendChild(btn);
+          } else {
+            btn.remove();
+          }
+          const label = `Block ${name}`;
+          if (btn.title !== label) btn.title = label;
+          if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
+        }
+        for (const btn of existing) btn.remove();
       }
     }
   };
@@ -228,12 +336,19 @@
   new MutationObserver(() => onBrowsePage() && schedule()).observe(document.documentElement, {
     childList: true,
     subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["href", "alt", "title", "aria-label", "data-testid"],
   });
+  document.addEventListener("load", (e) => {
+    if (onBrowsePage() && e.target instanceof HTMLLinkElement && e.target.relList.contains("stylesheet")) schedule();
+  }, true);
+  window.addEventListener("resize", () => onBrowsePage() && schedule(), { passive: true });
 
   const applySettings = (next) => {
     s = next;
-    blockedCategories = new Set(keysOf(...(s.blockedCategories || [])));
-    blockedStreamers = new Set(keysOf(...(s.blockedStreamers || [])));
+    blockedCategories = new Set([...keysOf(...(s.blockedCategories || [])), ...pendingBlocks.blockedCategories]);
+    blockedStreamers = new Set([...keysOf(...(s.blockedStreamers || [])), ...pendingBlocks.blockedStreamers]);
     blockedTitleWords = (s.blockedTitleWords || []).map(ktFoldTitle).filter(Boolean);
     schedule();
   };
