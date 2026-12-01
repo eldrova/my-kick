@@ -20,11 +20,6 @@
     "community-guidelines", "dmca-policy", "about", "help", "notifications", "wallet", "kicks",
   ]);
 
-  const token = () => {
-    const m = document.cookie.match(/(?:^|;\s*)session_token=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : "";
-  };
-
   const api = async (url, init = {}) => {
     const res = await fetch(url, {
       credentials: "include",
@@ -70,19 +65,6 @@
   };
 
   const vod = async (id, slug) => {
-    // "Unlock Sub-Only Videos" on: resolve the public master the same way the
-    // in-page player does. This is the only path that reaches a subscriber-only
-    // VOD, and it also hands back a permanent link for ordinary VODs.
-    try {
-      const { unlockSubVideos } = await ktGetSettings();
-      if (unlockSubVideos && typeof window.ktResolveSubVodMaster === "function") {
-        const r = await window.ktResolveSubVodMaster(slug, id);
-        if (r?.url) {
-          return { link: { kind: "VOD", channel: r.channel || slug, title: r.title || "", url: r.url } };
-        }
-      }
-    } catch {}
-
     // Older VODs (UUID ids) still have a permanent `source` on the legacy API.
     try {
       const v = await api(`/api/v1/video/${encodeURIComponent(id)}`);
@@ -102,7 +84,7 @@
     // proxy that expires after an hour, but `thumbnail` points into the same
     // IVS recording folder as the plain HLS master:
     //   .../media/thumbnails/thumbnail-sheet-{index}.webp -> .../media/hls/master.m3u8
-    const auth = token();
+    const auth = ktSessionToken();
     const pb = await api(`https://web.kick.com/api/v1/stream/${encodeURIComponent(id)}/playback`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(auth && { Authorization: `Bearer ${auth}` }) },

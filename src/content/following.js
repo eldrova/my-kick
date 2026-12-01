@@ -55,8 +55,11 @@
 
   // Watch only the sidebar (chat etc. mutate constantly). The sidebar can be
   // re-mounted, so re-check which node we're observing every couple of seconds.
+  // Both the observer and the re-check timer run only while expandFollowing is
+  // on; with it off there is nothing to style, so the page isn't watched at all.
   const observer = new MutationObserver(schedule);
   let observed = null;
+  let timer = null;
   const attach = () => {
     const sidebar = document.querySelector(SEL.sidebar);
     if (sidebar && sidebar !== observed) {
@@ -66,17 +69,26 @@
       schedule();
     }
   };
-  setInterval(attach, 2000);
-  document.addEventListener("DOMContentLoaded", attach);
+  const startWatching = () => {
+    if (timer) return;
+    timer = setInterval(attach, 2000);
+    attach();
+  };
+  const stopWatching = () => {
+    clearInterval(timer);
+    timer = null;
+    observer.disconnect();
+    observed = null;
+  };
+  document.addEventListener("DOMContentLoaded", () => expand && attach());
 
   const applySettings = (s) => {
     expand = !!s.expandFollowing;
     hideOffline = !!s.hideOfflineFollowing;
-    schedule();
+    if (expand) startWatching();
+    else stopWatching();
+    schedule(); // when turned off this removes the classes and attributes once
   };
 
-  ktGetSettings().then(applySettings);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings) ktGetSettings().then(applySettings);
-  });
+  ktOnSettings(applySettings);
 })();

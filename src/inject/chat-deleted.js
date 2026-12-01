@@ -21,8 +21,6 @@
   if (window.__kickToolsChatDeleted) return;
   window.__kickToolsChatDeleted = true;
 
-  const MSG_SOURCE = "kick-tools";
-
   let enabled = false; // until the settings arrive
   let showBanNotices = false;
   let inHandler = false; // a wrapped handler is running with userCanModerate forced
@@ -107,10 +105,8 @@
     }
   );
 
-  window.addEventListener("message", (e) => {
-    const d = e.data;
-    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page" || d.type !== "settings") return;
-    enabled = !!d.settings?.keepDeletedMessages;
-    showBanNotices = !!d.settings?.showBanNotices;
+  window.__kickTools.onSettings((settings) => {
+    enabled = !!settings.keepDeletedMessages;
+    showBanNotices = !!settings.showBanNotices;
   });
 })();

@@ -1,13 +1,12 @@
 // Shared by the content scripts, the popup and the options page. Add new
 // feature flags here. These are also the defaults of a fresh install. On a
 // fresh install the Player toggles (quality lock, keep quality in background,
-// turbo switching, unlock sub-only) and the Following ones stay off; the chat
-// and block toggles are on.
+// turbo switching) and the Following ones stay off; the chat and block toggles
+// are on.
 const KT_DEFAULT_SETTINGS = {
   qualityLock: false,
   keepQualityInBackground: false, // stop Kick's quality drop after 60 s in a hidden tab
   fastStreamSwitch: false,
-  unlockSubVideos: false, // replace the subscriber-only lock on VODs with an HLS player
   expandFollowing: false,
   hideOfflineFollowing: false, // only applies while expandFollowing is on
   autoAcceptChatRules: true,
@@ -32,6 +31,7 @@ const ktNormalize = (s) =>
     .toLowerCase()
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
+    .replace(/ı/g, "i") // dotless i has no decomposition: "Barış" must match "baris"
     .replace(/[^a-z0-9]+/g, "");
 
 // Title-word matching key. Unlike ktNormalize it keeps spaces, punctuation and
@@ -50,9 +50,78 @@ const ktFoldTitle = (s) =>
 // Duplicate/empty check for a block list, by settings key.
 const ktListNormalizer = (key) => (key === "blockedTitleWords" ? ktFoldTitle : ktNormalize);
 
+// Known keys only: settings of removed features (e.g. an old unlockSubVideos)
+// are dropped instead of being carried into new writes and backups.
+const ktWithDefaults = (stored) => {
+  const out = {};
+  for (const key of Object.keys(KT_DEFAULT_SETTINGS)) {
+    out[key] = stored && key in stored ? stored[key] : KT_DEFAULT_SETTINGS[key];
+  }
+  return out;
+};
+
 const ktGetSettings = async () => {
   const { settings } = await chrome.storage.local.get("settings");
-  return { ...KT_DEFAULT_SETTINGS, ...settings };
+  return ktWithDefaults(settings);
+};
+
+// One storage read and one storage.onChanged listener shared by every content
+// script in a frame. fn(settings) runs once the settings are loaded and again
+// after every change, with the new value taken from the change itself (no
+// re-read). Listeners must not mutate the object they get.
+const ktOnSettings = (() => {
+  const fns = [];
+  let current = null;
+  let started = false;
+  const call = (fn) => {
+    try {
+      fn(current);
+    } catch (e) {
+      console.error("[My'Kick]", e);
+    }
+  };
+  const start = () => {
+    started = true;
+    ktGetSettings()
+      .then((s) => {
+        if (current) return; // a change event already delivered newer settings
+        current = s;
+        for (const fn of fns) call(fn);
+      })
+      .catch(() => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes.settings) return;
+      current = ktWithDefaults(changes.settings.newValue);
+      for (const fn of fns) call(fn);
+    });
+  };
+  return (fn) => {
+    fns.push(fn);
+    if (!started) start();
+    else if (current) call(fn);
+  };
+})();
+
+// Calls fn() after the page path changes without a page load (Kick is a
+// single-page app). Returns false when the browser can't report those
+// changes, so the caller should keep watching the whole page instead.
+const ktOnRouteChange = (fn) => {
+  if (typeof navigation === "undefined" || !navigation?.addEventListener) return false;
+  let last = location.pathname;
+  const check = () => {
+    if (location.pathname === last) return;
+    last = location.pathname;
+    fn();
+  };
+  navigation.addEventListener("currententrychange", check);
+  window.addEventListener("popstate", check);
+  return true;
+};
+
+// Kick's API wants the session_token cookie as a Bearer token.
+const ktSessionToken = () => {
+  const m = document.cookie.match(/(?:^|;\s*)session_token=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
 };
 
 const ktSetSetting = async (key, value) => {
@@ -60,76 +129,4 @@ const ktSetSetting = async (key, value) => {
   settings[key] = value;
   await chrome.storage.local.set({ settings });
   return settings;
-};
-
-// --- Backup (export / import) ----------------------------------------------
-
-// Internal id written into backup files. Kept from the old "Kick Tools" name
-// so earlier backups still import.
-const KT_BACKUP_APP = "kick-tools";
-const KT_MAX_LIST_ITEMS = 5000;
-
-// Keeps only known keys with the right type. Lists are trimmed, deduplicated
-// (case/spacing-insensitive, like the popup) and capped.
-const ktSanitizeSettings = (raw) => {
-  const out = {};
-  if (!raw || typeof raw !== "object") return out;
-  for (const [key, def] of Object.entries(KT_DEFAULT_SETTINGS)) {
-    const value = raw[key];
-    if (typeof def === "boolean" && typeof value === "boolean") {
-      out[key] = value;
-    } else if (Array.isArray(def) && Array.isArray(value)) {
-      const normalize = ktListNormalizer(key);
-      const seen = new Set();
-      out[key] = value
-        .filter((v) => typeof v === "string")
-        .map((v) => v.trim().replace(/\s+/g, " ").slice(0, 80))
-        .filter((v) => {
-          const norm = normalize(v);
-          if (!norm || seen.has(norm)) return false;
-          seen.add(norm);
-          return true;
-        })
-        .slice(0, KT_MAX_LIST_ITEMS);
-    }
-  }
-  return out;
-};
-
-const ktBuildBackup = async () => ({
-  app: KT_BACKUP_APP,
-  version: chrome.runtime.getManifest().version,
-  exportedAt: new Date().toISOString(),
-  settings: await ktGetSettings(),
-});
-
-const ktDownloadBackup = async () => {
-  const backup = await ktBuildBackup();
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `mykick-settings-${backup.exportedAt.slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
-
-// Replaces all settings with the ones in `text` (a backup file's contents).
-// Throws with a readable message when the file isn't a My'Kick backup.
-const ktImportBackup = async (text) => {
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error("This file isn't valid JSON.");
-  }
-  if (!data || data.app !== KT_BACKUP_APP || typeof data.settings !== "object") {
-    throw new Error("This isn't a My'Kick backup file.");
-  }
-  const before = await ktGetSettings();
-  const settings = { ...KT_DEFAULT_SETTINGS, ...ktSanitizeSettings(data.settings) };
-  await chrome.storage.local.set({ settings });
-  return { before, settings };
 };

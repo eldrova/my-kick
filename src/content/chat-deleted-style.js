@@ -8,14 +8,18 @@
 //     <span class="line-through">message</span>
 //     <span class="font-semibold"> (Deleted) [AI Mod] [rule]</span>
 //   </span>
-// next to the badges/username and ": ". Everything is plain CSS (:has), which
-// keeps working while the virtualized chat recycles rows. Only the "(Deleted)"
-// label needs a script, because CSS can't tell it from "(Banned)" by its text.
+// next to the badges/username and ": ". The background and the message are
+// plain CSS, which keeps working while the virtualized chat recycles rows. The
+// script marks two things: the "(Deleted)" label (CSS can't tell it from
+// "(Banned)" by its text) and the element holding badges/username/message
+// (CSS could only find it with an unconstrained :has(), which is slow on every
+// page). Marks are re-checked whenever a marked row or a struck message changes.
 (() => {
   if (window.top !== window) return;
 
   const ROOT_CLASS = "kt-keep-deleted";
   const LABEL_CLASS = "kt-deleted-label";
+  const ROW_CLASS = "kt-deleted-row"; // the element holding badges, username and the struck message
   const MSG = "span.leading-\\[1\\.55\\]";
   const STRUCK = `${MSG} > .line-through`;
 
@@ -27,8 +31,12 @@
     }
     html.${ROOT_CLASS} ${MSG}:has(> .line-through) { color: inherit; }
     html.${ROOT_CLASS} ${STRUCK} { text-decoration: none; opacity: 0.45; }
-    /* badges, username and ": " next to the message */
-    html.${ROOT_CLASS} :has(> ${STRUCK}) > :not(${MSG}) { opacity: 0.45; }
+    /* badges, username and ": " next to the message. Marked by update() instead
+       of ":has(> ${STRUCK}) > :not(...)": a :has() whose subject is any element
+       made Chrome evaluate it for nearly every element on every style
+       recalculation, on every Kick page (measured: about +500 ms of long frames
+       while a category page loads ~100 cards). */
+    html.${ROOT_CLASS} .${ROW_CLASS} > :not(${MSG}) { opacity: 0.45; }
     /* hide the " (Deleted)" text but keep the AI Mod / rule badges inside it */
     html.${ROOT_CLASS} .${LABEL_CLASS} { font-size: 0 !important; }
     html.${ROOT_CLASS} .${LABEL_CLASS} > * {
@@ -53,9 +61,16 @@
     for (const el of document.querySelectorAll(`.${LABEL_CLASS}`)) {
       if (!enabled || !isDeletedLabel(el)) el.classList.remove(LABEL_CLASS);
     }
+    const holdsStruck = (row) =>
+      [...row.children].some((msg) => msg.matches(MSG) && [...msg.children].some((c) => c.classList.contains("line-through")));
+    for (const el of document.querySelectorAll(`.${ROW_CLASS}`)) {
+      if (!enabled || !holdsStruck(el)) el.classList.remove(ROW_CLASS);
+    }
     if (!enabled) return;
     for (const struck of document.querySelectorAll(STRUCK)) {
-      for (const el of struck.parentElement.children) {
+      const msg = struck.parentElement;
+      msg.parentElement?.classList.add(ROW_CLASS);
+      for (const el of msg.children) {
         if (el !== struck && isDeletedLabel(el)) el.classList.add(LABEL_CLASS);
       }
     }
@@ -67,7 +82,38 @@
     requestAnimationFrame(update);
   };
 
-  new MutationObserver(() => enabled && schedule()).observe(document.documentElement, {
+  // The chat mutates constantly, so the observer only schedules an update for
+  // changes that can add or remove a "(Deleted)" label: no document queries
+  // here, just a look at the records themselves.
+  const DELETED = "(Deleted)";
+  const mayMatter = (rec) => {
+    const target = rec.target;
+    if (rec.type === "characterData") {
+      // Text that now says "(Deleted)", or text inside a marked label/row (recycled row).
+      return target.data.includes(DELETED) || !!target.parentElement?.closest(`.${LABEL_CLASS},.${ROW_CLASS}`);
+    }
+    // A marked label's content was replaced, or something inside a marked row changed.
+    if (target.closest?.(`.${LABEL_CLASS},.${ROW_CLASS}`)) return true;
+    for (const node of rec.addedNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.data.includes(DELETED)) return true;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.matches(".line-through") || node.querySelector(".line-through")) return true;
+        if (node.textContent.includes(DELETED)) return true;
+      }
+    }
+    // A struck message (or a marked row) left: its row may need unmarking.
+    for (const node of rec.removedNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node.matches(`.line-through,.${ROW_CLASS}`) || node.querySelector(`.line-through,.${ROW_CLASS}`)) return true;
+    }
+    return false;
+  };
+
+  new MutationObserver((records) => {
+    if (!enabled || scheduled) return;
+    if (records.some(mayMatter)) schedule();
+  }).observe(document.documentElement, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -77,8 +123,5 @@
     enabled = !!s.keepDeletedMessages;
     schedule();
   };
-  ktGetSettings().then(apply);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings) ktGetSettings().then(apply);
-  });
+  ktOnSettings(apply);
 })();

@@ -13,23 +13,11 @@
   if (window.__kickToolsChatRules) return;
   window.__kickToolsChatRules = true;
 
-  const MSG_SOURCE = "kick-tools";
+  const kt = window.__kickTools; // shared fetch hook + settings (common.js)
   const STORAGE_KEY = "accepted_chat_rules";
   const SETTINGS_PATH = /^\/api\/v1\/channels\/(\d+)\/chat\/settings$/;
 
-  let settings = null;
-  const waiters = new Set();
-  const settingsReady = () =>
-    settings
-      ? Promise.resolve(settings)
-      : new Promise((resolve) => {
-          waiters.add(resolve);
-          setTimeout(() => {
-            waiters.delete(resolve);
-            resolve(settings || {});
-          }, 1000);
-        });
-  const enabled = () => !!settings?.autoAcceptChatRules;
+  const enabled = () => !!kt.settings()?.autoAcceptChatRules;
 
   // Same hash Kick uses (Java-style String.hashCode).
   const hash = (s) => {
@@ -65,38 +53,31 @@
     window.dispatchEvent(new CustomEvent("mantine-local-storage", { detail: { key: STORAGE_KEY, value: list } }));
   };
 
-  const origFetch = window.fetch;
-  window.fetch = async function (input, init) {
-    let match = null;
-    try {
-      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
-      const url = new URL(raw, location.href);
-      if (/(^|\.)kick\.com$/.test(url.hostname)) match = url.pathname.match(SETTINGS_PATH);
-    } catch {}
-    if (!match || (init?.method && init.method.toUpperCase() !== "GET")) return origFetch.apply(this, arguments);
+  kt.fetchHook({
+    match: (url, init) =>
+      !!url &&
+      /(^|\.)kick\.com$/.test(url.hostname) &&
+      SETTINGS_PATH.test(url.pathname) &&
+      !(init?.method && init.method.toUpperCase() !== "GET"),
+    async run(next, url) {
+      const response = await next();
+      if (!response.ok) return response;
+      try {
+        const body = await response.clone().json();
+        const channelId = Number(body?.data?.channel_id ?? url.pathname.match(SETTINGS_PATH)[1]);
+        const rules = body?.data?.rules ?? "";
+        remember(channelId, rules);
+        await kt.settingsReady();
+        if (enabled()) accept(channelId, rules);
+      } catch (e) {
+        console.warn("[My'Kick] could not auto-accept chat rules", e);
+      }
+      return response;
+    },
+  });
 
-    const response = await origFetch.apply(this, arguments);
-    if (!response.ok) return response;
-    try {
-      const body = await response.clone().json();
-      const channelId = Number(body?.data?.channel_id ?? match[1]);
-      const rules = body?.data?.rules ?? "";
-      remember(channelId, rules);
-      await settingsReady();
-      if (enabled()) accept(channelId, rules);
-    } catch (e) {
-      console.warn("[My'Kick] could not auto-accept chat rules", e);
-    }
-    return response;
-  };
-
-  window.addEventListener("message", (e) => {
-    const d = e.data;
-    if (e.source !== window || !d || d.source !== MSG_SOURCE || d.dir !== "to-page" || d.type !== "settings") return;
-    settings = d.settings || {};
-    for (const resolve of waiters) resolve(settings);
-    waiters.clear();
-    // Turned on while a rules panel is open: accept what we've already seen.
+  // Turned on while a rules panel is open: accept what we've already seen.
+  kt.onSettings(() => {
     if (enabled()) for (const [id, rules] of rulesByChannel) accept(id, rules);
   });
 })();

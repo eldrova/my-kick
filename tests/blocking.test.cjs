@@ -177,3 +177,285 @@ test('DOM and stale settings refreshes never restore a card while its block writ
     observer.disconnect();
   } finally { c.dom.window.close(); }
 });
+function streamCard(slug, { name = slug, shown, titleAttr = true, legacy = false, category = 'Just Chatting' } = {}) {
+  const titleLink = legacy
+    ? `<a title="${name}" href="/${slug}">${name}</a><a title="${shown}" href="/${slug}">${shown}</a>`
+    : `<span><span>${name}</span></span><a ${titleAttr ? `title="${shown}"` : ''} href="/${slug}"><h3>${shown}</h3></a>`;
+  return `<div data-testid="livestream-results-card"><a data-card-link="true" aria-hidden="true" href="/${slug}"></a>
+    <a data-testid="media-card-thumbnail" href="/${slug}"><img alt=""></a>
+    <div><img alt="">${titleLink}<a href="/category/${category.toLowerCase().replace(/ /g, '-')}"><span>${category}</span></a><button disabled>Turkish</button></div></div>`;
+}
+const titleSettings = (words) => ({ blockTitles: true, blockedTitleWords: words, keepFollowedInBlockedCategories: false });
+const hiddenSlugs = (doc) => Array.from(doc.querySelectorAll('[data-kt-blocked] [data-testid="media-card-thumbnail"]'), a => a.getAttribute('href'));
+const postTitles = async (c, titles) => {
+  c.win.dispatchEvent(new c.win.MessageEvent('message', { source: c.win, data: { source: 'kick-tools', dir: 'to-bridge', type: 'stream-titles', titles } }));
+  await tick();
+};
+test('hide by title: current markup with a single a[title] + h3, name in a span and empty alts', async () => {
+  const html = streamCard('vantesaint', { shown: 'tünayzin 🌀 | !rank !dc' }) + streamCard('other', { shown: 'Calm evening', titleAttr: false });
+  const c = await setup(html, titleSettings(['TÜNAYZİN']), '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/vantesaint']);
+  } finally { c.dom.window.close(); }
+});
+test('hide by title: a heading alone (no title attribute) is enough', async () => {
+  const c = await setup(streamCard('a', { shown: 'KUMAR gecesi', titleAttr: false }), titleSettings(['kumar']), '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/a']);
+  } finally { c.dom.window.close(); }
+});
+test('hide by title: translated cards match the original title from the page data, by slug only', async () => {
+  const html = streamCard('purplebixi', { shown: 'NEWS BULLETIN - HEADLINES' }) + streamCard('levo', { shown: 'FARMING THE SLOTS' });
+  const c = await setup(html, titleSettings(['gündem']), '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), []);
+    // An entry for a slug that is not on the page must not affect any card.
+    await postTitles(c, [['someoneelse', 'GÜNDEM']]);
+    assert.deepEqual(hiddenSlugs(c.doc), []);
+    await postTitles(c, [['PurpleBixi', ['İMAMOĞLU - GÜNDEM - HABERLER', 'PurpleBixi']], ['levo', 'FARM SLOTU ARIYORUZ']]);
+    assert.deepEqual(hiddenSlugs(c.doc), ['/purplebixi']);
+  } finally { c.dom.window.close(); }
+});
+test('hide by title: legacy two-link markup still works', async () => {
+  const c = await setup(streamCard('old', { name: 'OldName', shown: 'Slot zamanı', legacy: true }), titleSettings(['slot']), '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/old']);
+  } finally { c.dom.window.close(); }
+});
+test('hide by title: words only in the streamer name or category do not hide the card', async () => {
+  const html = streamCard('kumarci', { name: 'Kumarci', shown: 'Sohbet', legacy: true }) +
+    streamCard('b', { name: 'B', shown: 'Sohbet', category: 'Slots' });
+  const c = await setup(html, titleSettings(['kumarci', 'slots']), '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), []);
+  } finally { c.dom.window.close(); }
+});
+test('stream-titles collects original titles from React props and livestream API responses', async () => {
+  const common = fs.readFileSync(`${repo}/src/inject/common.js`, 'utf8');
+  const inject = fs.readFileSync(`${repo}/src/inject/stream-titles.js`, 'utf8');
+  const dom = new JSDOM('<html><body></body></html>', { url: 'https://kick.com/browse', runScripts: 'outside-only' });
+  const win = dom.window;
+  try {
+    const body = { data: { livestreams: [{ title: 'API başlığı', translated_title: 'API title', channel: { slug: 'ApiUser' } }] } };
+    win.fetch = async () => ({ ok: true, clone: () => ({ json: async () => body }) });
+    const messages = [];
+    win.addEventListener('message', e => { if (e.data?.type === 'stream-titles') messages.push(...e.data.titles); });
+    win.eval(common);
+    win.eval(inject);
+    const a = win.document.createElement('a');
+    a.setAttribute('href', '/vantesaint');
+    const stale = { memoizedProps: { livestream: { title: 'Eski', channel: { slug: 'someone-else' } } } };
+    const parent = { memoizedProps: { livestream: { title: 'Orijinal başlık', translatedTitle: 'Original title', channel: { slug: 'vantesaint', username: 'VanteSaint' } } }, alternate: stale };
+    a['__reactFiber$test'] = { memoizedProps: { href: '/vantesaint', children: 'x' }, return: { memoizedProps: {}, return: parent } };
+    win.document.body.appendChild(a);
+    await win.fetch('https://web.kick.com/api/v1/livestreams?limit=24');
+    await tick(); await tick(); await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(Object.fromEntries(messages))), { apiuser: ['API başlığı', ''], vantesaint: ['Orijinal başlık', 'VanteSaint'] });
+  } finally { win.close(); }
+});
+test('streamer name: display name is read from a plain span when avatar alts are empty', async () => {
+  const c = await setup(streamCard('rraenee', { name: 'RRaenee', shown: 'Sohbet' }), { keepFollowedInBlockedCategories: false }, '/browse');
+  try {
+    const button = c.doc.querySelector('button.kt-block-btn');
+    assert.equal(button.title, 'Block RRaenee');
+    button.click();
+    await tick();
+    assert.deepEqual(c.getSettings().blockedStreamers, ['RRaenee']);
+    assert.deepEqual(hiddenSlugs(c.doc), ['/rraenee']);
+  } finally { c.dom.window.close(); }
+});
+test('streamer name: page data supplies the name when the card does not show it; mismatched data is ignored', async () => {
+  const html = streamCard('kendinemuzisyen', { name: '', shown: 'KCP' }) + streamCard('jimjii', { name: '', shown: 'x' });
+  const c = await setup(html, { keepFollowedInBlockedCategories: false }, '/browse');
+  try {
+    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.title), ['Block kendinemuzisyen', 'Block jimjii']);
+    await postTitles(c, [['kendinemuzisyen', ['KCP', 'KendineMuzisyen']], ['jimjii', ['x', 'SomeoneElse']]]);
+    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.title), ['Block KendineMuzisyen', 'Block jimjii']);
+  } finally { c.dom.window.close(); }
+});
+test('streamer name: typed names match slugs regardless of case, punctuation and Turkish dotless i', async () => {
+  const html = streamCard('kendinemuzisyen', { name: 'KendineMuzisyen', shown: 'a' }) + streamCard('baris-tv', { name: 'baris_tv', shown: 'b' }) + streamCard('other', { shown: 'c' });
+  const c = await setup(html, { blockedStreamers: ['kendine muzisyen', 'Barış TV'], keepFollowedInBlockedCategories: false }, '/browse');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/kendinemuzisyen', '/baris-tv']);
+  } finally { c.dom.window.close(); }
+});
+test('route-aware: no page observer off Browse; entering Browse by SPA navigation adds the buttons', async () => {
+  const dom = new JSDOM('<html><body><main></main></body></html>', { url: 'https://kick.com/somechannel', runScripts: 'outside-only' });
+  const win = dom.window;
+  try {
+    let settings = {};
+    win.chrome = { storage: { local: { get: async () => ({ settings }), set: async v => { settings = v.settings; } }, onChanged: { addListener() {} } } };
+    win.ktFollows = { ready: Promise.resolve(), peek: () => [], get: async () => [], onChange() {} };
+    win.navigation = new win.EventTarget();
+    win.eval(`${shared}\n${source}`);
+    await tick();
+    const main = win.document.querySelector('main');
+    main.innerHTML = `<section>${card('one', 'One')}</section>`;
+    await tick();
+    assert.equal(win.document.querySelectorAll('button.kt-block-btn').length, 0, 'not on Browse: nothing to do');
+    win.history.pushState({}, '', '/browse/categories');
+    win.navigation.dispatchEvent(new win.Event('currententrychange'));
+    await tick();
+    assert.equal(win.document.querySelectorAll('button.kt-block-btn').length, 1);
+    main.insertAdjacentHTML('beforeend', card('two', 'Two'));
+    await tick();
+    assert.equal(win.document.querySelectorAll('button.kt-block-btn').length, 2, 'observing while on Browse');
+    win.history.pushState({}, '', '/somechannel');
+    win.navigation.dispatchEvent(new win.Event('currententrychange'));
+    await tick();
+    main.insertAdjacentHTML('beforeend', card('three', 'Three'));
+    await tick();
+    assert.equal(win.document.querySelectorAll('button.kt-block-btn').length, 0, 'buttons are removed off Browse and new cards are not watched');
+  } finally { win.close(); }
+});
+function homeCategory(name, tags = 'IRL') {
+  return `<div class="cell"><button class="home-card"><div><div class="art"><div aria-hidden="true"><span></span></div>
+    <div class="panel"><div><img alt="${name}"><img alt="${name}"></div><div aria-hidden="true"></div>
+    <div class="viewer"><div data-testid="live-status-dot"></div><span>398.6K</span></div></div></div>
+    <div><div><span data-testid="category-${name}">${name}</span></div><div><span>${tags}</span></div></div></div></button></div>`;
+}
+const homeStyle = '<style>.panel{position:relative}.viewer{position:absolute;top:6px;left:6px;height:20px}</style>';
+test('home page: category button cards get the badge-aligned × and blocked ones hide their whole grid cell', async () => {
+  const html = `${homeStyle}<h2>Just Chatting</h2><section id="cats">${homeCategory('Just Chatting')}${homeCategory('IRL')}</section>`;
+  const c = await setup(html, { blockedCategories: ['irl'] }, '/');
+  try {
+    const cells = c.doc.querySelectorAll('#cats > .cell');
+    assert.equal(cells[1].hasAttribute('data-kt-blocked'), true);
+    assert.equal(cells[0].hasAttribute('data-kt-blocked'), false);
+    assert.equal(c.doc.querySelector('#cats').hasAttribute('data-kt-blocked'), false);
+    const button = cells[0].querySelector('button.kt-block-btn');
+    assert.equal(button.parentElement.className, 'panel');
+    assert.equal(button.title, 'Block Just Chatting');
+    assert.deepEqual({ top: button.style.top, right: button.style.right, height: button.style.height }, { top: '6px', right: '6px', height: '20px' });
+    let outerClicks = 0;
+    cells[0].querySelector('button.home-card').addEventListener('click', () => outerClicks++);
+    const event = new c.win.MouseEvent('click', { bubbles: true, cancelable: true });
+    button.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(outerClicks, 0, 'the card itself must not react');
+    await tick();
+    assert.deepEqual(c.getSettings().blockedCategories, ['irl', 'Just Chatting']);
+    assert.equal(cells[0].hasAttribute('data-kt-blocked'), true);
+  } finally { c.dom.window.close(); }
+});
+test('home page: stream cards get buttons and are hidden for blocked categories and titles', async () => {
+  const html = streamCard('a', { shown: 'Sohbet', category: 'IRL' }) + streamCard('b', { shown: 'KUMAR gecesi' }) + streamCard('c', { shown: 'Oyun' });
+  const c = await setup(html, { blockedCategories: ['IRL'], blockedTitleWords: ['kumar'], keepFollowedInBlockedCategories: false }, '/');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/a', '/b']);
+    assert.equal(c.doc.querySelectorAll('[data-testid="livestream-results-card"] button.kt-block-btn').length, 3);
+  } finally { c.dom.window.close(); }
+});
+test('category page: stream buttons and title/streamer blocks work; the page\'s own blocked category does not empty it', async () => {
+  const html = streamCard('x', { shown: 'KUMAR', category: 'Grand Theft Auto V' }) + streamCard('y', { shown: 'Sohbet', category: 'Grand Theft Auto V' }) + streamCard('z', { shown: 'RP', category: 'Grand Theft Auto V' });
+  const c = await setup(html, { blockedCategories: ['Grand Theft Auto V'], blockedStreamers: ['z'], blockedTitleWords: ['kumar'], keepFollowedInBlockedCategories: false }, '/category/grand-theft-auto-v');
+  try {
+    assert.deepEqual(hiddenSlugs(c.doc), ['/x', '/z']);
+    assert.equal(c.doc.querySelectorAll('button.kt-block-btn').length, 3);
+    c.doc.querySelector('[href="/y"] button.kt-block-btn').click();
+    await tick();
+    assert.deepEqual(c.getSettings().blockedStreamers, ['z', 'y']);
+    assert.deepEqual(hiddenSlugs(c.doc), ['/x', '/y', '/z']);
+  } finally { c.dom.window.close(); }
+});
+test('home page: mutations in the featured carousel chat do not trigger an update', async () => {
+  const html = `<div data-testid="carousel"><div id="chatroom-messages"></div></div>${streamCard('a', { shown: 'x' })}`;
+  const c = await setup(html, { keepFollowedInBlockedCategories: false }, '/');
+  try {
+    await tick(); // let the follow-up update from inserting the button settle
+    const card = c.doc.querySelector('[data-testid="livestream-results-card"]');
+    card.setAttribute('data-kt-blocked', ''); // stale state only an update would fix
+    c.doc.getElementById('chatroom-messages').insertAdjacentHTML('beforeend', '<div>new chat message</div>');
+    await tick();
+    assert.equal(card.hasAttribute('data-kt-blocked'), true, 'chat mutation ignored');
+    c.doc.body.appendChild(c.doc.createElement('span'));
+    await tick();
+    assert.equal(card.hasAttribute('data-kt-blocked'), false, 'other mutations still update');
+  } finally { c.dom.window.close(); }
+});
+test('home page: a blocked stream hides its whole wrapper cell, so no empty slot is left', async () => {
+  const cell = (slug, category) => `<div class="cell">${streamCard(slug, { shown: 'x', category })}</div>`;
+  const c = await setup(`<section><div id="row">${cell('a', 'IRL')}${cell('b', 'Oyun')}</div></section>`, { blockedCategories: ['IRL'], keepFollowedInBlockedCategories: false }, '/');
+  try {
+    const cells = c.doc.querySelectorAll('#row > .cell');
+    assert.equal(cells[0].hasAttribute('data-kt-blocked'), true);
+    assert.equal(cells[0].firstElementChild.hasAttribute('data-kt-blocked'), false);
+    assert.equal(cells[1].hasAttribute('data-kt-blocked'), false);
+    assert.equal(c.doc.getElementById('row').hasAttribute('data-kt-blocked'), false);
+  } finally { c.dom.window.close(); }
+});
+test('a wrapper that held only a blocked card is shown again once more cards arrive', async () => {
+  const c = await setup(`<section><div id="row">${streamCard('a', { shown: 'x', category: 'IRL' })}</div></section>`, { blockedCategories: ['IRL'], keepFollowedInBlockedCategories: false }, '/');
+  try {
+    const row = c.doc.getElementById('row');
+    assert.equal(row.hasAttribute('data-kt-blocked'), true, 'single-card wrapper is the cell');
+    row.insertAdjacentHTML('beforeend', streamCard('b', { shown: 'y', category: 'Oyun' }));
+    await tick();
+    assert.equal(row.hasAttribute('data-kt-blocked'), false);
+    assert.deepEqual(hiddenSlugs(c.doc), ['/a']);
+    assert.equal(row.children[1].getBoundingClientRect && row.children[1].hasAttribute('data-kt-blocked'), false);
+  } finally { c.dom.window.close(); }
+});
+test('home carousel: cells after a hidden one move left even though Kick pins each to a grid column', async () => {
+  const cell = (n, slug, category) => `<div class="cell" style="grid-column: ${n};">${streamCard(slug, { shown: 'x', category })}</div>`;
+  const html = `<section id="row"><div class="spacer" style="grid-column: 1;"></div>${cell(1, 'a', 'Oyun')}${cell(2, 'b', 'IRL')}${cell(3, 'c', 'Oyun')}${cell(4, 'd', 'Oyun')}</section>`;
+  const c = await setup(html, { blockedCategories: ['IRL'], keepFollowedInBlockedCategories: false }, '/');
+  try {
+    const row = c.doc.getElementById('row');
+    const cols = () => Array.from(row.children, el => el.hasAttribute('data-kt-blocked') ? 'hidden' : el.style.getPropertyValue('--kt-col'));
+    assert.equal(row.hasAttribute('data-kt-reflow'), true);
+    assert.deepEqual(cols(), ['1', '1', 'hidden', '2', '3']);
+    assert.match(row.children[3].getAttribute('style'), /grid-column: 3/, "Kick's own inline column is untouched");
+    await c.setSettings({ blockedCategories: [] });
+    assert.equal(row.hasAttribute('data-kt-reflow'), false);
+    assert.deepEqual(cols(), ['', '', '', '', '']);
+  } finally { c.dom.window.close(); }
+});
+test('steady state: unrelated DOM changes cause no layout reads; a resize re-measures the badge buttons', async () => {
+  const html = card('one', 'One').replace('<picture><img alt="One"></picture>', '<div class="artwork"><picture><img alt="One"></picture><div class="viewer"><span data-testid="live-status-dot"></span><span title="123">123</span></div></div>');
+  const style = '<style>.artwork { position:relative } .viewer { position:absolute;top:6px;left:6px;height:20px;width:60px }</style>';
+  const c = await setup(style + html + streamCard('s', { shown: 'x' }), {}, '/');
+  try {
+    await tick();
+    assert.equal(c.doc.querySelectorAll('button.kt-block-btn').length, 2);
+    let reads = 0;
+    const orig = c.win.getComputedStyle;
+    c.win.getComputedStyle = (...a) => { reads++; return orig.apply(c.win, a); };
+    c.doc.body.appendChild(c.doc.createElement('span'));
+    await tick();
+    assert.equal(reads, 0, 'no getComputedStyle for already placed buttons and checked hosts');
+    c.doc.querySelector('.viewer').style.top = '9px';
+    c.win.dispatchEvent(new c.win.Event('resize'));
+    await tick();
+    assert.ok(reads > 0);
+    assert.equal(c.doc.querySelector('[data-testid="category-card-root"] button.kt-block-btn').style.top, '9px');
+  } finally { c.dom.window.close(); }
+});
+test('deleted messages: script marks the row and label (no unconstrained :has), and unmarks recycled rows', async () => {
+  const styler = fs.readFileSync(`${repo}/src/content/chat-deleted-style.js`, 'utf8');
+  const dom = new JSDOM('<html><head></head><body><div id="chat"></div></body></html>', { url: 'https://kick.com/somechannel', runScripts: 'outside-only', pretendToBeVisual: true });
+  const win = dom.window;
+  try {
+    win.chrome = { storage: { local: { get: async () => ({ settings: { keepDeletedMessages: true } }) }, onChanged: { addListener() {} } } };
+    win.eval(`${shared}\n${styler}`);
+    await tick();
+    const css = win.document.querySelector('style').textContent;
+    assert.doesNotMatch(css, /(^|[\s}])html\.kt-keep-deleted :has\(/, 'no :has() with an unconstrained subject');
+    const row = (id, inner) => `<div data-index="${id}"><div class="group"><div class="line" id="l${id}"><span>badge</span><span>user</span><span>: </span><span class="text-neutral leading-[1.55]">${inner}</span></div></div></div>`;
+    const chat = win.document.getElementById('chat');
+    chat.insertAdjacentHTML('beforeend', row(1, '<span class="line-through">bad</span><span class="font-semibold"> (Deleted)</span>') + row(2, '<span class="line-through">x</span><span class="font-semibold"> (Banned)</span>') + row(3, '<span>hello</span>'));
+    await tick();
+    const l = id => win.document.getElementById('l' + id);
+    assert.equal(l(1).classList.contains('kt-deleted-row'), true);
+    assert.equal(l(1).querySelector('.font-semibold').classList.contains('kt-deleted-label'), true);
+    assert.equal(l(2).classList.contains('kt-deleted-row'), true, 'banned rows are dimmed too, as before');
+    assert.equal(l(2).querySelector('.font-semibold').classList.contains('kt-deleted-label'), false);
+    assert.equal(l(3).classList.contains('kt-deleted-row'), false);
+    // the virtualized list reuses row 1 for a normal message
+    const msg = l(1).querySelector('.leading-\\[1\\.55\\]');
+    msg.replaceChildren(win.document.createTextNode('normal message'));
+    await tick();
+    assert.equal(l(1).classList.contains('kt-deleted-row'), false);
+  } finally { win.close(); }
+});

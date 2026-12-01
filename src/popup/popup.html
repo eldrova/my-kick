@@ -54,20 +54,6 @@
           <span class="slider"></span>
         </span>
       </label>
-      <label
-        class="feature"
-        for="unlockSubVideos"
-        title="On a subscriber-only VOD, replaces Kick's lock with a player that streams the video. Works only while this toggle is on. Resolves the public stream from Kick's own video list; no subscription is used."
-      >
-        <div class="feature-text">
-          <span class="feature-name"><span class="badge-premium">Premium</span>Unlock Sub-Only</span>
-          <span class="feature-desc">Watch subscriber-only VODs while on</span>
-        </div>
-        <span class="switch">
-          <input type="checkbox" id="unlockSubVideos" data-setting="unlockSubVideos" />
-          <span class="slider"></span>
-        </span>
-      </label>
       <div
         class="feature action"
         title="Copies a direct .m3u8 link for the live stream, VOD or clip in this tab. In VLC: Media › Open Network Stream (Ctrl+N), paste, Play. Also works in mpv."
@@ -305,6 +291,7 @@
     </footer>
 
     <script src="../shared/settings.js"></script>
+    <script src="../shared/backup.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
