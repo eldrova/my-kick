@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "My'Kick - Everything for Kick",
   "short_name": "My'Kick",
-  "version": "1.3.0",
-  "description": "Upgrades for Kick.com: max stream quality, VLC links, faster switching, a full Following list, chat tools and smart blocking.",
+  "version": "1.4.0",
+  "description": "Upgrades for Kick.com: ad-free streams, max quality, VLC links, faster switching, full Following list, chat tools, smart blocking.",
   "permissions": ["storage"],
   "host_permissions": ["https://kick.com/*", "https://*.kick.com/*"],
   "action": {
@@ -31,6 +31,7 @@
       "matches": ["https://kick.com/*", "https://*.kick.com/*"],
       "js": [
         "src/inject/common.js",
+        "src/inject/ad-block.js",
         "src/inject/quality-lock.js",
         "src/inject/background-quality.js",
         "src/inject/chat-rules.js",

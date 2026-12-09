@@ -11,9 +11,35 @@ Kick uses the Amazon IVS player:
 `src/inject/quality-lock.js` runs in the page's MAIN world at `document_start` and catches the player's `setAutoQualityMode`. While the lock is on, "switch to Auto" becomes "select the highest rendition".
 
 ## Turbo switching (`fastStreamSwitch`)
-Before calling `player.load()` for a new stream, Kick waits for `isLoadingPlayback` to clear, which needs two ad SDK checks to settle one after the other: `useDatazoomPreflight` (Datazoom, `fnWithTimeout` 4 s) and then `usePalNonce` (Google PAL, 2 s). Both SDK loaders look for an existing `<script src="...">` first and wait for its `load`/`error` event. When an ad blocker blocks the SDK, the tag from the first attempt stays in the page in a failed state, so on every later switch the loader waits for an event that never fires and hits both timeouts (~6 s).
+Before calling `player.load()` for a new stream, Kick waits for its ad SDK checks to settle. Kick's player loads four ad SDKs, and every loader looks for an existing `<script src="...">` first and waits for its `load`/`error` event; only when there is none does it add a tag:
 
-`src/content/fast-switch.js` listens for script `error` events (capture phase on `window`) and removes failed SDK tags (`imasdk.googleapis.com`, `kick.com/datazoom/`). The next attempt creates a fresh tag, which fails immediately, and playback starts without waiting. Measured on a live channel switch: click → first frame ~7.2 s before, ~1.6 s after. Without an ad blocker the scripts load normally and nothing is removed.
+| SDK | Script | Timeout | Runs |
+|---|---|---|---|
+| Open Measurement | `/om/omweb-v1.js` | 4 s | once per page (React Query `["datazoom","preflight"]`, loaded before Datazoom) |
+| Datazoom | `/datazoom/2.33.0/datazoom.js` | 4 s | once per page (same query) |
+| Google IMA | `imasdk.googleapis.com/js/sdkloader/ima3.js` | 5–6 s | once per page (`["ima","preflight"]`) |
+| Google PAL | `imasdk.googleapis.com/pal/sdkloader/pal.js` | 2 s | **every stream** (`["pal","nonce",<videoId>]`) |
+
+The once-per-page queries use `staleTime: Infinity, retry: false`, so a failure is cached too. When an ad blocker blocks an SDK, the failed tag stays in the page, so a later attempt finds that dead tag, waits for an event that never fires and hits the timeout. With Kick's current player that is the PAL nonce on every channel switch (earlier versions also re-ran the Datazoom check, ~6 s per switch).
+
+`src/content/fast-switch.js` listens for script `error` events (capture phase on `window`) and removes failed tags of all four SDKs (`imasdk.googleapis.com`, `kick.com/datazoom/`, `kick.com/om/`). The next attempt creates a fresh tag, which fails immediately, and playback starts without waiting. Without an ad blocker the scripts load normally and nothing is removed. Turbo switching only removes this wait; it does not block any ad (see Ad blocker).
+
+## Ad blocker (`blockAds`)
+Kick's live ads are not requested by the page. Amazon IVS inserts them into the stream server-side: the recording of a live stream shows them as SCTE-35 date ranges (`IVS1:midroll`, 30 s, every 30 minutes from 15 minutes after the stream starts), and during a break the normal player simply plays the ad segments. There is no ad request to block, so the ads have to be avoided before the stream is loaded.
+
+Whether a viewer gets them is decided by the playback token. The player gets its stream URLs from `POST web.kick.com/api/v1/stream/<id>/playback` (live and new VODs), whose JSON body names the player in `video_player.player.player_name`. The `token` of the returned IVS `playback_url.live` is a JWT, and its claims depend on that name:
+- `"web"` (kick.com): `aws:ads-player-params` (channel, viewer tier, consent, PAL nonce, …), plus `aws:ads-playback-config-name` and `aws:ads-reporting-mode` when the ad SDKs loaded. IVS inserts the ad breaks for this token.
+- `"embedded_player"` (player.kick.com embeds): `aws:ads-opt-out`. Same channel, renditions, DVR and VOD URLs, no ad breaks. The VOD response also leaves out `vod_session` (the ad tracking session).
+
+With an ad token, a filled break shows up in the live media playlist as `#EXT-X-DATERANGE` entries of class `live-video-net-stitched-ad-break-start` (`AD-ROLL-TYPE="midroll"`, `DURATION=30.000`), `live-video-net-stitched-ad-creative-start` (`X-AD-SYSTEM="GDFP"`, VAST ad/creative ids), an `#EXT-X-DISCONTINUITY`, segments titled with the ad's asset id instead of `live`, and `live-video-net-stitched-ad-break-end`. Polled side by side during the same break, the `embedded_player` playlist had none of these and kept its `live` segments. Not every break is filled: on some channels the recording had a break while no viewer token got an ad.
+
+Nothing else decides it: a body that only differs in `player_name` (same SDK flags, PAL nonce, `player_version`, `Authorization` header) gets the opt-out token. The name is case-sensitive.
+
+`src/inject/ad-block.js` (MAIN world, all frames) adds a fetch hook (`common.js`) for that request and, while the setting is on, sends `player_name: "embedded_player"`. The response is passed to Kick untouched. The hook waits for the settings, so the first request after a page load is covered too.
+
+Kick also has a client-side Google IMA player (`ima3.js`, VAST from `pubads.g.doubleclick.net/gampad/ads`, iu `/23343229796/Kick_Video/live/ima_player`) for pre- and post-rolls. The page asks it for an ad with `document` events `app:trigger-preroll` / `app:trigger-postroll` (currently only the post-roll is used, when a live stream ends). `ad-block.js` listens for both in the capture phase on `document` and calls `stopImmediatePropagation()` while the setting is on, so the IMA component never starts. A swallowed pre-roll is answered with `ima:preroll-resolved`, the event the IMA component sends when content may start.
+
+The token is fetched when a stream loads, so turning the setting on reloads the Kick tab (`data-reload-on-enable`). Turning it off applies from the next stream load.
 
 ## Copy link for VLC
 `src/content/vlc-link.js` (top frame only) answers the popup's `get-vlc-link` message. It runs in the page's origin, so Kick's API calls carry the site's own cookies and pass Cloudflare like the site does.
@@ -76,8 +102,8 @@ Kick creates its Amazon IVS player with `optimizeBackgroundPlayback: { enabled: 
 `src/inject/background-quality.js` (MAIN world) wraps `Worker.prototype.postMessage`. While the setting is on it rewrites `setVisible(false)` to `setVisible(true)`, so the worker never learns the tab went to the background and keeps the quality. Toggling the setting re-sends the correct state to every player worker, so it works without a reload. No other message is touched.
 
 ## Performance notes
-- Content scripts are split by frame: player-related scripts (`common.js`, quality lock, background quality, chat rules, deleted messages, `settings.js`, `bridge.js`, Turbo switching) run in all frames, so they also work in embedded players and chats; everything else runs only in the top frame.
-- `src/inject/common.js` installs a single `window.fetch` wrapper. Requests no hook matches get the original fetch promise untouched. Hooks: chat rules, Following merge, stream titles.
+- Content scripts are split by frame: player-related scripts (`common.js`, ad blocker, quality lock, background quality, chat rules, deleted messages, `settings.js`, `bridge.js`, Turbo switching) run in all frames, so they also work in embedded players and chats; everything else runs only in the top frame.
+- `src/inject/common.js` installs a single `window.fetch` wrapper. Requests no hook matches get the original fetch promise untouched. Hooks: ad blocker (playback request), chat rules, Following merge, stream titles. A hook can pass changed arguments on with `next(input, init)`.
 - Each content script gets settings through `ktOnSettings` (one storage read and one `storage.onChanged` listener per frame); MAIN-world scripts through `window.__kickTools.onSettings`.
 - The deleted-message styler watches the page but only schedules work for mutations that can add or change a "(Deleted)" label or a marked row. It marks the element holding badges/username/message with a class instead of using `:has(> … > .line-through) > :not(…)`: a `:has()` whose subject is any element made Chrome evaluate it for nearly every element on every style recalculation, on every page (measured on a category page loading ~100 cards: ~1.35 s of long frames vs ~0.5 s without the extension; ~0.7 s after the change). Avoid `:has()` rules whose rightmost compound is unconstrained.
 - `blocking.js` reads layout (host `position`, badge insets) once per host/button; it re-measures only after a badge resize, a window resize, a stylesheet load, or when a button's badge element changed.
@@ -89,6 +115,7 @@ Kick creates its Amazon IVS player with `optimizeBackgroundPlayback: { enabled: 
 ```
 manifest.json
 src/inject/common.js         MAIN world, shared: one fetch wrapper with hooks, settings from the bridge, route changes
+src/inject/ad-block.js       MAIN world, ad-free playback token, blocks IMA pre/post-roll triggers
 src/inject/quality-lock.js   MAIN world, IVS player hook
 src/inject/background-quality.js  MAIN world, keeps stream quality in background tabs
 src/inject/following-expand.js  MAIN world, loads the whole Following list at once
@@ -110,12 +137,12 @@ src/options/                 options page: backup & restore
 
 To add a feature: add a key to `KT_DEFAULT_SETTINGS`, add a `.feature` row with `data-setting="<key>"` to `popup.html` (use `data-requires="<parent key>"` for a sub-option), and read the setting in a content script. Several rows can share one `data-setting` (each needs its own `id`); the popup keeps them in step.
 
-Every feature applies live when switched on, except ones that can only work from page load. Mark those inputs with `data-reload-on-enable`: turning them on reloads the active Kick tab. Currently that's only Turbo switching, because a page that ran without it already holds failed ad SDK tags and a stuck PAL load. MAIN-world hooks are always installed at `document_start` and just check their setting, which is what lets the other features turn on without a reload.
+Every feature applies live when switched on, except ones that can only work from page load. Mark those inputs with `data-reload-on-enable`: turning them on reloads the active Kick tab. Currently that's Turbo switching, because a page that ran without it already holds failed ad SDK tags and a stuck PAL load, and the Ad blocker, because the playing stream's token was fetched at load. MAIN-world hooks are always installed at `document_start` and just check their setting, which is what lets the other features turn on without a reload.
 
 ## Backup file format
 
 ```json
-{ "app": "kick-tools", "version": "1.3.0", "exportedAt": "…", "settings": { "qualityLock": false, "blockedCategories": ["Minecraft"], "…": "…" } }
+{ "app": "kick-tools", "version": "1.4.0", "exportedAt": "…", "settings": { "qualityLock": false, "blockedCategories": ["Minecraft"], "…": "…" } }
 ```
 
 Quality lock and Keep quality in background are off on the home page (`/`): the featured-stream preview plays at whatever Kick's auto mode chooses. Both switch back on after an SPA navigation to a channel (`onRouteChange`).

@@ -21,6 +21,8 @@
   //    A throwing match counts as "no match".
   //  - run is async; next() calls the next inner hook, or the original fetch
   //    with the original `this` and arguments, and returns its promise.
+  //    next(input, init) passes changed arguments on instead (inner hooks then
+  //    get those as their input/init; `url` stays the parsed original).
   // Hooks nest in registration order: the first one registered is innermost,
   // the last one outermost (the same nesting separate wrappers gave when each
   // script wrapped whatever window.fetch was at its load time).
@@ -54,11 +56,12 @@
       if (!chain) return origFetch.apply(this, arguments);
 
       const self = this;
-      const args = arguments;
       // chain[0] is the innermost matching hook, the last one the outermost.
-      const call = (i) =>
-        i < 0 ? origFetch.apply(self, args) : chain[i].run(() => call(i - 1), url, input, init);
-      return call(chain.length - 1);
+      const call = (i, args) =>
+        i < 0
+          ? origFetch.apply(self, args)
+          : chain[i].run((...changed) => call(i - 1, changed.length ? changed : args), url, args[0], args[1]);
+      return call(chain.length - 1, arguments);
     };
   };
 

@@ -24,7 +24,8 @@ No account, no tracking, no ads, and no server of its own. It runs only on kick.
 
 - **Lock stream quality:** always plays the highest available quality (usually 1080p60) instead of Kick's Auto mode, which stops at 720p on desktop. It stays locked when you switch channels. The home page's featured preview is left to Kick.
 - **Keep quality in background:** Kick lowers the stream quality after its tab has been in the background (another tab, or the window minimized) for a minute. This keeps the quality you were watching until you come back.
-- **Turbo switching:** if you use an ad blocker, Kick waits several seconds on every channel switch. This removes the wait (measured at about 7 s down to about 1.6 s).
+- **Turbo switching:** if you use an ad blocker, Kick's player keeps waiting for the blocked ad scripts and starts every new stream seconds late. This removes the wait. It doesn't block ads itself.
+- **Ad blocker:** Kick's mid-roll ads (30 s every 30 minutes) are built into the stream itself, so regular ad blockers can't remove them. This plays the same stream without the ad breaks, and skips the video ad Kick shows when a stream ends.
 - **Copy link for VLC:** copies a direct `.m3u8` link for the live stream, VOD or clip in the current tab, for VLC or mpv. Watching there skips the site's chat and scripts, which helps while gaming.
 
 ![Stream quality lock and Turbo switching](docs/images/screenshot-2-player.png)
@@ -55,7 +56,7 @@ No account, no tracking, no ads, and no server of its own. It runs only on kick.
 3. Click **Load unpacked** and select the folder that contains `manifest.json`.
 4. Reload any open Kick tabs.
 
-On a fresh install, the Browse filters and the chat tools are on (block lists with their buttons, Hide by title, Keep followed streamers, Auto-accept chat rules, Keep deleted messages, Show ban notices). The Player features (Lock stream quality, Keep quality in background, Turbo switching) and the Following features (Expand Following, Hide offline channels) are off until you enable them in the popup. The block lists start empty, so nothing is hidden until you add entries.
+On a fresh install, the Browse filters and the chat tools are on (block lists with their buttons, Hide by title, Keep followed streamers, Auto-accept chat rules, Keep deleted messages, Show ban notices). The Player features (Lock stream quality, Keep quality in background, Turbo switching, Ad blocker) and the Following features (Expand Following, Hide offline channels) are off until you enable them in the popup. The block lists start empty, so nothing is hidden until you add entries.
 
 After changing files, press the reload icon on the extension card and reload Kick.
 

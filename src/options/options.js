@@ -5,7 +5,7 @@ document.getElementById("version").textContent = "v" + chrome.runtime.getManifes
 
 // Settings that only take effect from page load (see data-reload-on-enable in
 // the popup): if an import turns one of them on, offer to reload Kick tabs.
-const RELOAD_ON_ENABLE = ["fastStreamSwitch"];
+const RELOAD_ON_ENABLE = { fastStreamSwitch: "Turbo switching", blockAds: "Ad blocker" };
 
 const showMessage = (text, kind = "", action = null) => {
   message.replaceChildren(document.createTextNode(text));
@@ -54,13 +54,15 @@ importFile.addEventListener("change", async () => {
   try {
     const { before, settings } = await ktImportBackup(await file.text());
     await renderStats();
-    const needsReload = RELOAD_ON_ENABLE.some((k) => settings[k] && !before[k]);
+    const needsReload = Object.keys(RELOAD_ON_ENABLE)
+      .filter((k) => settings[k] && !before[k])
+      .map((k) => RELOAD_ON_ENABLE[k]);
     const summary =
       `Imported ${settings.blockedCategories.length} blocked categories, ` +
       `${settings.blockedStreamers.length} blocked streamers and ` +
       `${settings.blockedTitleWords.length} blocked title words.`;
-    if (needsReload) {
-      showMessage(`${summary} Reload Kick to apply Turbo switching.`, "warn", {
+    if (needsReload.length) {
+      showMessage(`${summary} Reload Kick to apply ${needsReload.join(" and ")}.`, "warn", {
         label: "Reload Kick tabs",
         onClick: reloadKickTabs,
       });
