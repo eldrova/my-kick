@@ -129,7 +129,7 @@ Every feature applies live when switched on, except ones that can only work from
 ## Backup file format
 
 ```json
-{ "app": "kick-tools", "version": "1.4.0", "exportedAt": "…", "settings": { "qualityLock": false, "blockedCategories": ["Minecraft"], "…": "…" } }
+{ "app": "kick-tools", "version": "1.5.0", "exportedAt": "…", "settings": { "qualityLock": false, "blockedCategories": ["Minecraft"], "…": "…" } }
 ```
 
 Quality lock and Keep quality in background are off on the home page (`/`): the featured-stream preview plays at whatever Kick's auto mode chooses. Both switch back on after an SPA navigation to a channel (`onRouteChange`).
