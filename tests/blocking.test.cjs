@@ -459,3 +459,33 @@ test('deleted messages: script marks the row and label (no unconstrained :has), 
     assert.equal(l(1).classList.contains('kt-deleted-row'), false);
   } finally { win.close(); }
 });
+// Kick's redesigned category card (Dec 2026): the artwork isn't a link, the
+// name links from an <h3>, and the viewer badge and a hover-only Follow heart
+// are direct children of the card root.
+function nextCard(slug, name) {
+  return `<div data-testid="category-card-next-root" style="position:relative">
+    <div data-thumbnail="true"><div><img alt=""></div></div>
+    <h3><a data-testid="category-card-link-${slug}" href="/category/${slug}">${name}</a></h3>
+    <div data-nosnippet="true" style="position:absolute;top:8px;left:8px;height:20px"><div data-testid="live-status-dot"></div><span title="353049">353K</span></div>
+    <button aria-label="Follow ${name}" type="button" style="position:absolute;top:8px;right:8px;width:28px;height:28px;opacity:0"></button>
+  </div>`;
+}
+test('redesigned category card: × sits next to the Follow heart, aligned with the badge, and blocks by name', async () => {
+  const c = await setup(`<section>${nextCard('just-chatting', 'Just Chatting')}${nextCard('irl', 'IRL')}</section>`);
+  try {
+    const roots = c.doc.querySelectorAll('[data-testid="category-card-next-root"]');
+    const buttons = c.doc.querySelectorAll('button.kt-block-btn');
+    assert.equal(buttons.length, 2);
+    const btn = roots[0].querySelector('button.kt-block-btn');
+    assert.equal(btn.parentElement, roots[0]);
+    assert.equal(btn.title, 'Block Just Chatting');
+    assert.equal(btn.style.top, '8px');
+    assert.equal(btn.style.height, '20px');
+    assert.equal(btn.style.right, '40px'); // 8px inset + 28px heart + 4px gap
+    btn.click();
+    await tick();
+    assert.deepEqual(c.getSettings().blockedCategories, ['Just Chatting']);
+    assert.equal(roots[0].hasAttribute('data-kt-blocked'), true);
+    assert.equal(roots[1].hasAttribute('data-kt-blocked'), false);
+  } finally { c.dom.window.close(); }
+});

@@ -36,11 +36,14 @@
   const POSITION_ATTR = "data-kt-block-position";
   const REFLOW_ATTR = "data-kt-reflow"; // a grid row whose cells we shift left
   const COL_ATTR = "data-kt-col"; // a cell placed by our --kt-col instead of Kick's column
-  const CATEGORY_ROOT = '[data-testid="category-card-root"]';
+  // "category-card-next-root" is the redesigned card (Dec 2026): the artwork is
+  // no longer a link, the name links from an <h3>, and the viewer badge and a
+  // hover-only Follow heart sit directly in the card root.
+  const CATEGORY_ROOT = '[data-testid="category-card-root"],[data-testid="category-card-next-root"]';
   const CATEGORY_HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
-  const CATEGORY_NAME = '[data-testid^="category-"]:not([data-testid="category-card-root"])';
+  const CATEGORY_NAME = '[data-testid^="category-"]:not([data-testid="category-card-root"],[data-testid="category-card-next-root"])';
   // The category page's own title is data-testid="category-name"; never a card.
-  const HOME_CATEGORY_NAME = 'span[data-testid^="category-"]:not([data-testid="category-card-root"],[data-testid="category-name"])';
+  const HOME_CATEGORY_NAME = 'span[data-testid^="category-"]:not([data-testid="category-card-root"],[data-testid="category-card-next-root"],[data-testid="category-name"])';
   const HOME_PATH = /^\/$/;
   const CATEGORIES_PATH = /^\/browse\/categories\/?$/;
   // A category's own page lists only that category's streams.
@@ -87,12 +90,31 @@
   const categoryViewerBadge = (card) => {
     // Browse › Categories: inside the artwork link. Home page cards are buttons
     // without category links; their badge sits in the same kind of panel.
+    // Redesigned cards: no artwork link, the badge is a child of the card root.
     const cover = categoryLinks(card).find((a) => a.getAttribute("aria-hidden") !== "true" && a.querySelector("img,picture")) ||
-      (card.querySelector(HOME_CATEGORY_NAME) ? card : null);
+      (card.querySelector(HOME_CATEGORY_NAME) || card.matches(CATEGORY_ROOT) ? card : null);
     if (!cover) return null;
     return cover.querySelector('[data-testid="live-status-dot"]')?.parentElement ||
       [...cover.querySelectorAll("[title]")].find((el) => /^\d[\d,.\s]*$/.test(el.title))?.parentElement ||
       [...cover.querySelectorAll("[data-nosnippet]")].find((el) => /\d/.test(text(el))) || null;
+  };
+
+  // The × mirrors the viewer badge's inset from the right edge. Kick's
+  // redesigned category card puts a Follow heart in that top-right corner
+  // (shown on hover), so the × moves to its left instead of covering it.
+  const rightOfCornerControls = (badge, inset) => {
+    let right = parseFloat(inset) || 0;
+    const badgeTop = parseFloat(getComputedStyle(badge).top);
+    for (const el of badge.parentElement.children) {
+      if (el === badge || el.tagName !== "BUTTON" || el.classList.contains(BUTTON_CLASS)) continue;
+      const css = getComputedStyle(el);
+      const r = parseFloat(css.right);
+      if (css.position !== "absolute" || !Number.isFinite(r) || css.top === "auto") continue;
+      // Only controls in the badge's row, at the right edge.
+      if (Math.abs(parseFloat(css.top) - badgeTop) > 4 || r > 24) continue;
+      right = Math.max(right, r + parseFloat(css.width) + 4);
+    }
+    return `${right}px`;
   };
 
   // The element to hide for a card. On the home page Kick wraps each card in
@@ -181,7 +203,7 @@
       // CSS insets stay correct even while a hidden card has zero offsets.
       if (css.position !== "absolute" || css.top === "auto" ||
           css.left === "auto" || !(parseFloat(css.height) > 0)) return false;
-      return { top: css.top, right: css.left, size: css.height, badge };
+      return { top: css.top, right: rightOfCornerControls(badge, css.left), size: css.height, badge };
     },
     name: memoName(function (card) {
       const heading = text(card.querySelector(CATEGORY_HEADING));
