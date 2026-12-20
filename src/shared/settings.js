@@ -1,12 +1,11 @@
 // Shared by the content scripts, the popup and the options page. Add new
 // feature flags here. These are also the defaults of a fresh install. On a
 // fresh install the Player toggles (quality lock, keep quality in background,
-// turbo switching, ad blocker) and the Following ones stay off; the chat and
+// ad blocker) and the Following ones stay off; the chat and
 // block toggles are on.
 const KT_DEFAULT_SETTINGS = {
   qualityLock: false,
   keepQualityInBackground: false, // stop Kick's quality drop after 60 s in a hidden tab
-  fastStreamSwitch: false,
   blockAds: false, // ad-free playback token + no IMA pre/post-rolls
   expandFollowing: false,
   hideOfflineFollowing: false, // only applies while expandFollowing is on

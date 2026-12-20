@@ -5,7 +5,7 @@ document.getElementById("version").textContent = "v" + chrome.runtime.getManifes
 
 // Settings that only take effect from page load (see data-reload-on-enable in
 // the popup): if an import turns one of them on, offer to reload Kick tabs.
-const RELOAD_ON_ENABLE = { fastStreamSwitch: "Turbo switching", blockAds: "Ad blocker" };
+const RELOAD_ON_ENABLE = { blockAds: "Ad blocker" };
 
 const showMessage = (text, kind = "", action = null) => {
   message.replaceChildren(document.createTextNode(text));

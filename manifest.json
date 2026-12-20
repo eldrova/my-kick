@@ -3,7 +3,7 @@
   "name": "My'Kick - Everything for Kick",
   "short_name": "My'Kick",
   "version": "1.4.0",
-  "description": "Upgrades for Kick.com: ad-free streams, max quality, VLC links, faster switching, full Following list, chat tools, smart blocking.",
+  "description": "Upgrades for Kick.com: ad-free streams, max quality, VLC links, full Following list, chat tools, smart blocking.",
   "permissions": ["storage"],
   "host_permissions": ["https://kick.com/*", "https://*.kick.com/*"],
   "action": {
@@ -50,7 +50,7 @@
     },
     {
       "matches": ["https://kick.com/*", "https://*.kick.com/*"],
-      "js": ["src/shared/settings.js", "src/content/bridge.js", "src/content/fast-switch.js"],
+      "js": ["src/shared/settings.js", "src/content/bridge.js"],
       "run_at": "document_start",
       "all_frames": true
     },
