@@ -257,6 +257,8 @@
     },
     showButton: () => !!s.blockCategories && !!s.showBlockButtons,
     listKey: "blockedCategories",
+    // Hover tooltip only; the accessible name stays "Block <name>".
+    tooltipSuffix: " (My'Kick Chrome Extension)",
   };
 
   const streamCard = {
@@ -415,8 +417,8 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = BUTTON_CLASS;
-    btn.title = `Block ${name}`;
-    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-label", `Block ${name}`);
+    btn.title = `Block ${name}${kind.tooltipSuffix || ""}`;
     btn.innerHTML = X_ICON;
     // A fallback card (or a stream cover) may itself be a link. Never let the
     // click navigate or reach Kick's delegated handlers.
@@ -565,7 +567,8 @@
             if (btn.parentElement !== host) host.appendChild(btn);
           }
           const label = `Block ${it.name}`;
-          if (btn.title !== label) btn.title = label;
+          const tooltip = label + (it.kind.tooltipSuffix || "");
+          if (btn.title !== tooltip) btn.title = tooltip;
           if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
         }
         for (const old of it.existing) old.remove();

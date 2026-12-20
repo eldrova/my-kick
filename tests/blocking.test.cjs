@@ -62,7 +62,7 @@ test('fallback survives removed testids, changed classes/tags and absolute categ
 test('image alt and old span names are fallbacks when headings are absent', async () => {
   const c = await setup(`<section>${card('image', 'Image Name').replace('<h3>Image Name</h3>', '')}${card('legacy', 'Legacy').replace('<h3>Legacy</h3>', '<span data-testid="category-Legacy"><b>Legacy</b></span>')}</section>`);
   try {
-    assert.deepEqual(Array.from(c.doc.querySelectorAll('button'), b => b.title), ['Block Image Name', 'Block Legacy']);
+    assert.deepEqual(Array.from(c.doc.querySelectorAll('button'), b => b.title), ["Block Image Name (My'Kick Chrome Extension)", "Block Legacy (My'Kick Chrome Extension)"]);
   } finally { c.dom.window.close(); }
 });
 test('a whole-card anchor is discovered and keyboard/native click navigation is prevented', async () => {
@@ -88,7 +88,7 @@ test('lazy-loaded and recycled cards keep one button with the current category n
     first.querySelector('h3').firstChild.data = 'New';
     for (const a of first.querySelectorAll('a[href*="/category/"]')) a.setAttribute('href', '/category/new');
     await tick();
-    assert.equal(first.querySelector('button').title, 'Block New');
+    assert.equal(first.querySelector('button').title, "Block New (My'Kick Chrome Extension)");
     assert.equal(first.querySelectorAll('button').length, 1);
     first.querySelector('button').click();
     await tick();
@@ -326,7 +326,8 @@ test('home page: category button cards get the badge-aligned × and blocked ones
     assert.equal(c.doc.querySelector('#cats').hasAttribute('data-kt-blocked'), false);
     const button = cells[0].querySelector('button.kt-block-btn');
     assert.equal(button.parentElement.className, 'panel');
-    assert.equal(button.title, 'Block Just Chatting');
+    assert.equal(button.title, "Block Just Chatting (My'Kick Chrome Extension)");
+    assert.equal(button.getAttribute('aria-label'), 'Block Just Chatting');
     assert.deepEqual({ top: button.style.top, right: button.style.right, height: button.style.height }, { top: '6px', right: '6px', height: '20px' });
     let outerClicks = 0;
     cells[0].querySelector('button.home-card').addEventListener('click', () => outerClicks++);
@@ -478,7 +479,7 @@ test('redesigned category card: × copies the Follow heart (classes, size, hover
     const heart = roots[0].querySelector('button[aria-label^="Follow"]');
     const btn = roots[0].querySelector('button.kt-block-btn');
     assert.equal(btn.parentElement, roots[0]);
-    assert.equal(btn.title, 'Block Just Chatting');
+    assert.equal(btn.title, "Block Just Chatting (My'Kick Chrome Extension)");
     assert.equal(btn.className, `${heart.className} kt-block-btn`);
     for (const name of ['data-scope', 'data-part', 'data-slot', 'data-variant', 'data-size', 'data-icon-only']) {
       assert.equal(btn.getAttribute(name), heart.getAttribute(name), name);
