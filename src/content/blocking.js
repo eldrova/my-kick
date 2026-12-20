@@ -33,6 +33,9 @@
 
   const BLOCKED_ATTR = "data-kt-blocked";
   const BUTTON_CLASS = "kt-block-btn";
+  // Appended to every × button's hover tooltip; the accessible name stays
+  // "Block <name>".
+  const TOOLTIP_SUFFIX = " (My'Kick Chrome Extension)";
   const POSITION_ATTR = "data-kt-block-position";
   const REFLOW_ATTR = "data-kt-reflow"; // a grid row whose cells we shift left
   const COL_ATTR = "data-kt-col"; // a cell placed by our --kt-col instead of Kick's column
@@ -257,8 +260,6 @@
     },
     showButton: () => !!s.blockCategories && !!s.showBlockButtons,
     listKey: "blockedCategories",
-    // Hover tooltip only; the accessible name stays "Block <name>".
-    tooltipSuffix: " (My'Kick Chrome Extension)",
   };
 
   const streamCard = {
@@ -418,7 +419,7 @@
     btn.type = "button";
     btn.className = BUTTON_CLASS;
     btn.setAttribute("aria-label", `Block ${name}`);
-    btn.title = `Block ${name}${kind.tooltipSuffix || ""}`;
+    btn.title = `Block ${name}${TOOLTIP_SUFFIX}`;
     btn.innerHTML = X_ICON;
     // A fallback card (or a stream cover) may itself be a link. Never let the
     // click navigate or reach Kick's delegated handlers.
@@ -567,7 +568,7 @@
             if (btn.parentElement !== host) host.appendChild(btn);
           }
           const label = `Block ${it.name}`;
-          const tooltip = label + (it.kind.tooltipSuffix || "");
+          const tooltip = label + TOOLTIP_SUFFIX;
           if (btn.title !== tooltip) btn.title = tooltip;
           if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
         }

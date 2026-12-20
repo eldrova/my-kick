@@ -257,7 +257,7 @@ test('streamer name: display name is read from a plain span when avatar alts are
   const c = await setup(streamCard('rraenee', { name: 'RRaenee', shown: 'Sohbet' }), { keepFollowedInBlockedCategories: false }, '/browse');
   try {
     const button = c.doc.querySelector('button.kt-block-btn');
-    assert.equal(button.title, 'Block RRaenee');
+    assert.equal(button.title, "Block RRaenee (My'Kick Chrome Extension)");
     button.click();
     await tick();
     assert.deepEqual(c.getSettings().blockedStreamers, ['RRaenee']);
@@ -268,9 +268,9 @@ test('streamer name: page data supplies the name when the card does not show it;
   const html = streamCard('kendinemuzisyen', { name: '', shown: 'KCP' }) + streamCard('jimjii', { name: '', shown: 'x' });
   const c = await setup(html, { keepFollowedInBlockedCategories: false }, '/browse');
   try {
-    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.title), ['Block kendinemuzisyen', 'Block jimjii']);
+    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.getAttribute('aria-label')), ['Block kendinemuzisyen', 'Block jimjii']);
     await postTitles(c, [['kendinemuzisyen', ['KCP', 'KendineMuzisyen']], ['jimjii', ['x', 'SomeoneElse']]]);
-    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.title), ['Block KendineMuzisyen', 'Block jimjii']);
+    assert.deepEqual(Array.from(c.doc.querySelectorAll('button.kt-block-btn'), b => b.getAttribute('aria-label')), ['Block KendineMuzisyen', 'Block jimjii']);
   } finally { c.dom.window.close(); }
 });
 test('streamer name: typed names match slugs regardless of case, punctuation and Turkish dotless i', async () => {
