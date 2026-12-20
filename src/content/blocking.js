@@ -99,22 +99,51 @@
       [...cover.querySelectorAll("[data-nosnippet]")].find((el) => /\d/.test(text(el))) || null;
   };
 
-  // The × mirrors the viewer badge's inset from the right edge. Kick's
-  // redesigned category card puts a Follow heart in that top-right corner
-  // (shown on hover), so the × moves to its left instead of covering it.
-  const rightOfCornerControls = (badge, inset) => {
-    let right = parseFloat(inset) || 0;
-    const badgeTop = parseFloat(getComputedStyle(badge).top);
+  // Kick's redesigned category card has a Follow heart in the top-right corner
+  // (a design-system button that fades in on card hover). The × then copies
+  // that button's look and hover behaviour and sits right below it.
+  const cornerControl = (badge) => {
     for (const el of badge.parentElement.children) {
-      if (el === badge || el.tagName !== "BUTTON" || el.classList.contains(BUTTON_CLASS)) continue;
+      if (el.tagName !== "BUTTON" || el.classList.contains(BUTTON_CLASS) || !el.hasAttribute("data-icon-only")) continue;
       const css = getComputedStyle(el);
-      const r = parseFloat(css.right);
-      if (css.position !== "absolute" || !Number.isFinite(r) || css.top === "auto") continue;
-      // Only controls in the badge's row, at the right edge.
-      if (Math.abs(parseFloat(css.top) - badgeTop) > 4 || r > 24) continue;
-      right = Math.max(right, r + parseFloat(css.width) + 4);
+      if (css.position !== "absolute" || css.top === "auto" || css.right === "auto") continue;
+      if (parseFloat(css.right) > 24 || !(parseFloat(css.height) > 0)) continue;
+      return { el, top: parseFloat(css.top), height: parseFloat(css.height) };
     }
-    return `${right}px`;
+    return null;
+  };
+  const MIRROR_ATTR = "data-kt-mirror";
+  const MIRRORED_ATTRS = ["data-scope", "data-part", "data-slot", "data-variant", "data-size", "data-icon-only"];
+  const X_ICON = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+    '<path d="M2 2l8 8M10 2l-8 8"/></svg>';
+  const MIRROR_ICON = '<span data-scope="button" data-part="adornment" data-slot="button-adornment" aria-hidden="true">' +
+    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" class="inline-block shrink-0">' +
+    '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></span>';
+  // Copy the heart's classes and data attributes (same size, glass background,
+  // hover fade-in) and put the × one gap below it.
+  const mirrorControl = (btn, control) => {
+    const cls = `${control.el.className} ${BUTTON_CLASS}`;
+    if (btn.className !== cls) btn.className = cls;
+    for (const name of MIRRORED_ATTRS) {
+      const v = control.el.getAttribute(name);
+      if (v === null) btn.removeAttribute(name);
+      else if (btn.getAttribute(name) !== v) btn.setAttribute(name, v);
+    }
+    if (!btn.hasAttribute(MIRROR_ATTR)) {
+      btn.setAttribute(MIRROR_ATTR, "");
+      btn.innerHTML = MIRROR_ICON;
+    }
+    btn.style.removeProperty("right");
+    btn.style.removeProperty("width");
+    btn.style.removeProperty("height");
+    btn.style.top = `${control.top + control.height + 4}px`;
+  };
+  const unmirror = (btn) => {
+    if (!btn.hasAttribute(MIRROR_ATTR)) return;
+    btn.removeAttribute(MIRROR_ATTR);
+    for (const name of MIRRORED_ATTRS) btn.removeAttribute(name);
+    btn.className = BUTTON_CLASS;
+    btn.innerHTML = X_ICON;
   };
 
   // The element to hide for a card. On the home page Kick wraps each card in
@@ -203,7 +232,9 @@
       // CSS insets stay correct even while a hidden card has zero offsets.
       if (css.position !== "absolute" || css.top === "auto" ||
           css.left === "auto" || !(parseFloat(css.height) > 0)) return false;
-      return { top: css.top, right: rightOfCornerControls(badge, css.left), size: css.height, badge };
+      const control = cornerControl(badge);
+      if (control) return { mirror: control, badge };
+      return { top: css.top, right: css.left, size: css.height, badge };
     },
     name: memoName(function (card) {
       const heading = text(card.querySelector(CATEGORY_HEADING));
@@ -316,7 +347,7 @@
     [${BLOCKED_ATTR}] { display: none !important; }
     [${POSITION_ATTR}] { position: relative !important; }
     [${REFLOW_ATTR}] > [${COL_ATTR}] { grid-column: var(--kt-col) !important; }
-    .${BUTTON_CLASS} {
+    .${BUTTON_CLASS}:not([${MIRROR_ATTR}]) {
       position: absolute;
       top: 6px;
       right: 6px;
@@ -334,10 +365,18 @@
       opacity: 0.7;
       transition: opacity 0.15s, background 0.15s, transform 0.1s;
     }
-    .${BUTTON_CLASS}:hover { opacity: 1; background: #e5484d; }
-    .${BUTTON_CLASS}:focus-visible { opacity: 1; outline: 2px solid #53fc18; outline-offset: 2px; }
-    .${BUTTON_CLASS}:active { transform: scale(0.92); }
-    .${BUTTON_CLASS} svg { width: 12px; height: 12px; pointer-events: none; }
+    .${BUTTON_CLASS}:not([${MIRROR_ATTR}]):hover { opacity: 1; background: #e5484d; }
+    .${BUTTON_CLASS}:not([${MIRROR_ATTR}]):focus-visible { opacity: 1; outline: 2px solid #53fc18; outline-offset: 2px; }
+    .${BUTTON_CLASS}:not([${MIRROR_ATTR}]):active { transform: scale(0.92); }
+    .${BUTTON_CLASS}:not([${MIRROR_ATTR}]) svg { width: 12px; height: 12px; pointer-events: none; }
+    /* Mirrored × (looks like Kick's Follow heart): keep our own hover/press feedback. */
+    .${BUTTON_CLASS}[${MIRROR_ATTR}] {
+      transition: opacity .2s cubic-bezier(.22,1,.36,1), translate .25s var(--ease-header-hover), scale .25s var(--ease-header-hover),
+        color .15s, background-color .15s, transform .1s;
+    }
+    .${BUTTON_CLASS}[${MIRROR_ATTR}]:hover { background-color: #e5484d; color: #fff; }
+    .${BUTTON_CLASS}[${MIRROR_ATTR}]:active { transform: scale(0.92); }
+    .${BUTTON_CLASS}[${MIRROR_ATTR}] svg { pointer-events: none; }
   `;
   (document.head || document.documentElement).appendChild(style);
 
@@ -378,9 +417,7 @@
     btn.className = BUTTON_CLASS;
     btn.title = `Block ${name}`;
     btn.setAttribute("aria-label", btn.title);
-    btn.innerHTML =
-      '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
-      '<path d="M2 2l8 8M10 2l-8 8"/></svg>';
+    btn.innerHTML = X_ICON;
     // A fallback card (or a stream cover) may itself be a link. Never let the
     // click navigate or reach Kick's delegated handlers.
     const stop = (e) => {
@@ -515,7 +552,11 @@
             btn.remove();
             placedOn.delete(btn);
           } else {
-            if (place) {
+            if (place?.mirror) {
+              mirrorControl(btn, place.mirror);
+              placedOn.set(btn, place.badge);
+            } else if (place) {
+              unmirror(btn);
               btn.style.top = place.top;
               btn.style.right = place.right;
               btn.style.width = btn.style.height = place.size;

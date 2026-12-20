@@ -467,21 +467,26 @@ function nextCard(slug, name) {
     <div data-thumbnail="true"><div><img alt=""></div></div>
     <h3><a data-testid="category-card-link-${slug}" href="/category/${slug}">${name}</a></h3>
     <div data-nosnippet="true" style="position:absolute;top:8px;left:8px;height:20px"><div data-testid="live-status-dot"></div><span title="353049">353K</span></div>
-    <button aria-label="Follow ${name}" type="button" style="position:absolute;top:8px;right:8px;width:28px;height:28px;opacity:0"></button>
+    <button aria-label="Follow ${name}" type="button" class="size-7 rounded-full group-hover/card:opacity-100 pointer-fine:opacity-0 absolute top-2 right-2" data-scope="button" data-part="root" data-slot="button" data-variant="transparent-inverse" data-size="sm" data-icon-only="true" style="position:absolute;top:8px;right:8px;width:28px;height:28px"></button>
   </div>`;
 }
-test('redesigned category card: × sits next to the Follow heart, aligned with the badge, and blocks by name', async () => {
+test('redesigned category card: × copies the Follow heart (classes, size, hover) and sits right below it', async () => {
   const c = await setup(`<section>${nextCard('just-chatting', 'Just Chatting')}${nextCard('irl', 'IRL')}</section>`);
   try {
     const roots = c.doc.querySelectorAll('[data-testid="category-card-next-root"]');
-    const buttons = c.doc.querySelectorAll('button.kt-block-btn');
-    assert.equal(buttons.length, 2);
+    assert.equal(c.doc.querySelectorAll('button.kt-block-btn').length, 2);
+    const heart = roots[0].querySelector('button[aria-label^="Follow"]');
     const btn = roots[0].querySelector('button.kt-block-btn');
     assert.equal(btn.parentElement, roots[0]);
     assert.equal(btn.title, 'Block Just Chatting');
-    assert.equal(btn.style.top, '8px');
-    assert.equal(btn.style.height, '20px');
-    assert.equal(btn.style.right, '40px'); // 8px inset + 28px heart + 4px gap
+    assert.equal(btn.className, `${heart.className} kt-block-btn`);
+    for (const name of ['data-scope', 'data-part', 'data-slot', 'data-variant', 'data-size', 'data-icon-only']) {
+      assert.equal(btn.getAttribute(name), heart.getAttribute(name), name);
+    }
+    assert.equal(btn.hasAttribute('data-kt-mirror'), true);
+    assert.equal(btn.style.top, '40px'); // heart top 8px + 28px + 4px gap
+    assert.equal(btn.style.right, '');
+    assert.equal(btn.style.width, '');
     btn.click();
     await tick();
     assert.deepEqual(c.getSettings().blockedCategories, ['Just Chatting']);
