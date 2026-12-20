@@ -143,8 +143,31 @@
     report();
   };
 
+  // The player on screen: Kick can hold more than one IVS player at a time
+  // (the main stream plus previews), and the one tracked last isn't always the
+  // one playing. Prefer a player whose <video> is in the page and playing,
+  // then one in the page, then the most recent one.
+  const mainPlayer = () => {
+    const players = livePlayers();
+    const video = (p) => {
+      try {
+        return callOriginal(p, "getHTMLVideoElement", []) || null;
+      } catch {
+        return null;
+      }
+    };
+    let inPage = null;
+    for (let i = players.length - 1; i >= 0; i--) {
+      const v = video(players[i]);
+      if (!v?.isConnected) continue;
+      if (!v.paused && v.videoHeight > 0) return players[i];
+      inPage ||= players[i];
+    }
+    return inPage || players.at(-1);
+  };
+
   const status = () => {
-    const p = livePlayers().at(-1); // the most recent one is the one playing
+    const p = mainPlayer();
     if (!p) return { enabled, active: false };
     try {
       const q = callOriginal(p, "getQuality", []);
